@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Update Center</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="identity">
+      <div class="brand-mark" aria-hidden="true">↻</div>
+      <div><strong>Update Center</strong><small>Home Assistant OS</small></div>
+    </div>
+    <nav aria-label="Update Center">
+      <button class="nav-button" data-page="queue" aria-current="page"><span aria-hidden="true">☰</span> Update queue</button>
+      <button class="nav-button" data-page="schedule"><span aria-hidden="true">◷</span> Schedule &amp; rules</button>
+      <button class="nav-button" data-page="history"><span aria-hidden="true">↶</span> Activity &amp; recovery</button>
+    </nav>
+    <div class="sidebar-status"><i class="dot" id="connection-dot"></i><span id="connection">Connecting</span></div>
+  </aside>
+  <main>
+    <header class="topbar"><span id="section-title">Maintenance</span><span id="demo" class="badge violet" hidden>Demo data</span></header>
+    <div class="workspace">
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="queue-page">
+        <div class="hero">
+          <div><p class="eyebrow"><i class="dot" id="schedule-dot"></i><span id="schedule-state">Scheduled maintenance</span></p>
+            <h1>Update queue</h1>
+            <p id="schedule-summary">Loading your update sources…</p>
+          </div>
+          <div class="actions">
+            <button class="secondary" id="scan">Check for updates</button>
+            <button class="primary" id="start">Run updates <span aria-hidden="true">→</span></button>
+          </div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <div class="panel queue-panel">
+          <div class="panel-head"><div><h2 id="queue-heading">Planned order</h2><p id="queue-description"></p></div>
+            <div class="run-actions" id="run-actions"></div>
+          </div>
+          <div class="table-scroll">
+            <table aria-label="Updates in planned order">
+              <thead><tr><th scope="col">Order</th><th scope="col">Update</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+              <tbody id="queue-rows"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="queue-empty" hidden></div>
+          <footer class="panel-footer" id="scan-time"></footer>
+        </div>
+        <div class="panel issue-panel" id="source-errors" hidden></div>
+      </section>
+      <section id="schedule-page" hidden>
+        <div class="page-heading"><h1>Schedule &amp; rules</h1><p>Choose when maintenance starts, what it installs, and how failures reach you.</p></div>
+        <form id="settings">
+          <div class="settings-grid">
+            <section class="panel settings-card">
+              <h2>Maintenance schedule</h2>
+              <label class="switch-row"><span><strong>Scheduled updates</strong><small>Start one run per selected day.</small></span><input type="checkbox" name="enabled"></label>
+              <fieldset><legend>Run on</legend><div class="day-picker" id="days"></div></fieldset>
+              <div class="fields"><label>Start time<input type="time" name="time" required></label>
+                <label>Time zone<input name="timezone" placeholder="Detect from Home Assistant"></label></div>
+              <p class="field-note">A run continues until its queue finishes or needs attention.</p>
+            </section>
+            <section class="panel settings-card">
+              <h2>Backups &amp; alerts</h2>
+              <label class="switch-row"><span><strong>Back up before updates</strong><small>Verify the backup before starting each install.</small></span><input type="checkbox" name="backup"></label>
+              <label>Backup destination<input name="backupLocation" placeholder="Default Supervisor backup location" maxlength="128"></label>
+              <p class="field-note">Enter a configured backup mount name to save there. Backups stay available in Home Assistant.</p>
+              <label>Additional notification action<input name="notifyAction" placeholder="notify.mobile_app_your_phone" maxlength="80"></label>
+              <label>Notification target<input name="notifyTarget" placeholder="Optional, except for notify.send_message" maxlength="128"></label>
+              <div class="actions"><button type="button" class="secondary" id="test-alert">Test saved notifications</button></div>
+            </section>
+            <section class="panel settings-card priorities">
+              <h2>Update priority</h2><p class="field-note">Updates run one at a time, from top to bottom. Uncheck a category to pause it.</p>
+              <div id="priorities"></div>
+              <label>Exclude individual items<textarea name="excluded" rows="3" placeholder="One update ID per line"></textarea></label>
+            </section>
+            <section class="panel settings-card priorities">
+              <h2>Marketplace installer</h2>
+              <p class="field-note" id="marketplace-status"></p>
+              <div class="actions"><button type="button" class="secondary" id="configure-marketplace">Enable Marketplace updates</button></div>
+            </section>
+          </div>
+          <div class="settings-footer"><button class="primary" type="submit">Save settings</button></div>
+        </form>
+      </section>
+      <section id="history-page" hidden>
+        <div class="page-heading"><h1>Activity &amp; recovery</h1><p>Review installed versions, backup references, and available reverts.</p></div>
+        <div class="panel queue-panel">
+          <div class="panel-head"><h2>Update history</h2></div>
+          <div class="table-scroll"><table aria-label="Update history">
+            <thead><tr><th scope="col">When</th><th scope="col">Update</th><th scope="col">Version</th><th scope="col">Result</th><th scope="col">Recovery</th></tr></thead>
+            <tbody id="history-rows"></tbody>
+          </table></div>
+          <div id="history-empty" class="empty" hidden>Completed operations will appear here.</div>
+        </div>
+        <div class="panel issue-panel"><h2>Alerts</h2><div id="alerts"></div></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="confirmation">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="actions"><button value="cancel" class="secondary" autofocus>Cancel</button><button value="confirm" class="primary" id="confirm-action">Confirm</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

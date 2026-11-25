@@ -1,0 +1,50 @@
+# Home Assistant Update Center
+
+Update Center is a local Home Assistant OS app for Core 2026.11 and later. It discovers pending updates, plans a queue by priority, and runs it one item at a time. Its dashboard shows what is ready, what needs attention, and which completed updates have a recovery path.
+
+## Try the dashboard locally
+
+Run this in the app directory with Node.js 24.
+
+```powershell
+node server.mjs --demo
+```
+
+Open [the local demo](http://127.0.0.1:8099). Demo mode binds to loopback and uses simulated updates and restores. It starts with a clean queue and settings on each launch.
+
+## Install on Home Assistant OS
+
+1. Copy this directory into the host's `local_apps` share as `update_center`. Some installations expose the same share as `addons`. The app directory must contain `config.yaml`, `Dockerfile`, the JavaScript modules, and `web/`.
+2. Open **Settings → Apps → App store** and reload the store from its menu. Open **Update Center** in the local apps section, install it, and start it.
+3. Choose **Open Web UI**. Enable **Show in sidebar** if you want direct access. The app uses administrator-only ingress, the Supervisor manager role, and the Core API. It has no published network port.
+4. Open **Schedule & rules** to choose days, a start time, update priorities, backups, and an optional notification action. Scheduled installs start disabled. Use **Check for updates** to review the plan before enabling them.
+5. For Marketplace, open **Settings → Marketplace** and accept its notice as an administrator. Then use **Enable Marketplace updates** in Update Center to create its installer automation. Home Assistant's UI-managed automations must be loaded. The automation is restricted to Marketplace update entities and appears in the normal Automations list.
+
+## Scheduling and failures
+
+- A scheduled run starts once per selected local calendar day, at or after the chosen time if the app was offline. The default time zone comes from the Supervisor. You can override it with an IANA zone such as `America/Los_Angeles`.
+- The planner takes a snapshot at the start of each run. It orders enabled categories by your settings and items within a category by name. Releases that appear or change during the run are considered on the next run. A started run can finish past the scheduled start time.
+- A failed operation pauses the remaining queue. **Retry** checks that the target is idle and still matches the original plan. **Skip** marks it skipped for the current run, and **Resume** starts the remaining work. Pause and cancel take effect after the current operation.
+- Failures create a Home Assistant persistent notification and optionally call a notification action. For a Companion App action use a name such as `notify.mobile_app_your_phone`. For `notify.send_message`, also enter the entity ID. Delivery is retried when Core is available. The dashboard records failures locally even if notification delivery is delayed.
+- If you want an app to wait for Update Center, turn off its own **Auto update** toggle. Supervisor and its system plugins normally update on their own and show as managed by Supervisor when updates are pending.
+
+## Backups and recovery
+
+With backups enabled, Update Center verifies a Supervisor backup before installing. App backups include the app and its data. Other updates get a Home Assistant backup. The backup setting uses the default Supervisor location unless you supply a configured backup mount name. It creates backups without a separate archive password, so use storage you control. Backups stay visible in **Settings → System → Backups** and count toward storage use.
+
+| Update type | Install | Revert |
+| --- | --- | --- |
+| Core | Installs the planned version and waits for Core to come back | Restores the recorded Core backup, including configuration and included history |
+| Apps | Uses the Supervisor store and verifies the installed version | Restores that app and its data from its pre-update backup |
+| Marketplace | Uses its native update entity and restarts Core if required | Reinstalls the previous version while the repository still offers it |
+| Home Assistant OS | Stages the version and reboots the host | Boots the previous slot if it still contains the recorded version |
+| Supervisor and system plugins | Uses native endpoints when eligible for managed installation | Plugins can request the prior image when Supervisor's auto-update is off. Supervisor itself has no production downgrade API |
+| Other integrations and device firmware | Installs any eligible update entity that supports installation | Requests the prior version for targets that support installing a specific version. The integration or manufacturer decides whether that version is available and can be installed |
+
+Reverts require confirmation. A successful revert holds that specific release from future runs until you release it or a different version becomes available. Restores can discard changes made after the backup. Device updates that Home Assistant only reports are visible for manual follow-up. Devices that never expose update information to Home Assistant and services managed outside it are outside discovery.
+
+## Verification
+
+`node --test` exercises the queue and simulated Supervisor/Core responses. The browser demo exercises the full interface, including a simulated update and revert. Live HAOS installs, host reboots, and backup restores require validation on a test instance.
+
+[Home Assistant app ingress](https://contributors.home-assistant.io/apps/guides/ingress/) · [Supervisor backups](https://contributors.home-assistant.io/apps/supervisor-api/backups/) · [OS update and boot slots](https://contributors.home-assistant.io/apps/supervisor-api/host/#os) · [Marketplace updates](https://www.home-assistant.io/integrations/marketplace/#keeping-installations-up-to-date)

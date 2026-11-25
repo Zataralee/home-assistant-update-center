@@ -1,0 +1,21 @@
+name: Update Center
+version: "0.1.0"
+slug: update_center
+description: Schedule, install, and recover Home Assistant updates from one queue.
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:update
+panel_title: Update Center
+panel_admin: true
+hassio_api: true
+hassio_role: manager
+homeassistant_api: true
+backup: hot
+options: {}
+schema: {}

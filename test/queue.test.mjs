@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { UpdateQueue, defaults, scheduleSlot } from '../queue.mjs';
+
+const makeItem = (category, name, from = '1', to = '2', reason = '') =>
+  ({id: `${category}:${name}`, key: category, category, name, from, to, reason});
+
+function setup(t, items) {
+  const folder = mkdtempSync(join(tmpdir(), 'update-center-test-'));
+  const path = join(folder, 'journal.json');
+  t.after(() => {
+    rmSync(path, {force: true});
+    rmSync(path + '.tmp', {force: true});
+    rmdirSync(folder);
+  });
+  const adapter = {
+    actions: [],
+    values: new Map(items.map((item) => [item.id, {
+      version: item.from, latest: item.to, available: true, ready: true, bootSlot: 'A', running: true,
+    }])),
+    async refresh() { return []; },
+    async list() { return {items, errors: [], timezone: 'America/Los_Angeles'}; },
+    async busy() { return false; },
+    async observe(item) { return this.values.get(item.id); },
+    async backup(item) { this.actions.push(['backup', item.id]); return {slug: 'backup-' + item.key}; },
+    async findBackup(slug) { return {slug}; },
+    async verifyBackup() {},
+    async jobDone() { return true; },
+    async install(item) {
+      this.actions.push(['install', item.id]);
+      const value = this.values.get(item.id);
+      if (item.category === 'os') value.pending = item.to;
+      else value.version = item.to;
+    },
+    async restart(item) {
+      this.actions.push(['restart', item.id]);
+      const value = this.values.get(item.id);
+      value.version = value.pending;
+      value.pending = null;
+      value.bootSlot = 'B';
+    },
+    async checkRollback(item) { assert(item.backupSlug || item.bootSlot); },
+    async revert(item) {
+      this.actions.push(['rollback', item.id]);
+      this.values.get(item.id).version = item.to;
+    },
+    async notify(alert) { this.actions.push(['notification', alert.message]); },
+  };
+  return {adapter, queue: new UpdateQueue(adapter, path), path};
+}
+
+async function drain(queue) {
+  for (let step = 0; step < 50 && queue.state.run?.phase === 'running'; step++) await queue.advance();
+}
+
+test('priority, backup verification and an OS reboot persist across process instances', async (t) => {
+  const os = makeItem('os', 'OS');
+  const app = makeItem('app', 'MQTT');
+  const manual = makeItem('firmware', 'Sensor', '1', '2', 'Manufacturer only');
+  const {adapter, queue, path} = setup(t, [os, app, manual]);
+  assert.equal(await queue.start('Schedule'), 2);
+  for (let step = 0; step < 8; step++) await queue.advance();
+  assert.equal(queue.state.run.items[1].stage, 'reboot-ready');
+  const recovered = new UpdateQueue(adapter, path);
+  await recovered.advance();
+  const afterReboot = new UpdateQueue(adapter, path);
+  await drain(afterReboot);
+  assert.equal(afterReboot.state.run, null);
+  assert.deepEqual(adapter.actions, [
+    ['backup', app.id], ['install', app.id], ['backup', os.id], ['install', os.id], ['restart', os.id],
+  ]);
+  assert.deepEqual(afterReboot.state.history.map((entry) => entry.outcome), ['done', 'done']);
+  assert.equal(afterReboot.state.history[0].item.bootSlot, 'A');
+});
+
+test('an ambiguous update submission is verified after restart without a duplicate POST', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue, path} = setup(t, [app]);
+  adapter.install = async (item) => {
+    adapter.actions.push(['install', item.id]);
+    adapter.values.get(item.id).version = item.to;
+    throw Object.assign(new Error('Connection lost'), {transient: true});
+  };
+  await queue.start('Run now');
+  for (let step = 0; step < 3; step++) await queue.advance();
+  assert.equal(queue.state.run.items[0].stage, 'install-submitted');
+  const resumed = new UpdateQueue(adapter, path);
+  await drain(resumed);
+  assert.deepEqual(adapter.actions, [['backup', app.id], ['install', app.id]]);
+  assert.equal(resumed.state.history[0].outcome, 'done');
+});
+
+test('a failed backup pauses the plan and never starts an install', async (t) => {
+  const app = makeItem('app', 'Broker');
+  const core = makeItem('core', 'Core');
+  const {adapter, queue} = setup(t, [app, core]);
+  adapter.verifyBackup = async () => { throw new Error('Backup manifest missing the app'); };
+  await queue.start('Schedule');
+  await drain(queue);
+  assert.equal(queue.state.run.phase, 'paused');
+  assert.deepEqual(queue.state.run.items.map((item) => item.status), ['failed', 'queued']);
+  assert.match(queue.state.alerts[0].message, /Backup manifest missing/);
+  assert.equal(adapter.actions.some(([type]) => type === 'install'), false);
+});
+
+test('a successful rollback holds the release from the next plan', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  await queue.start('Run now');
+  await drain(queue);
+  await queue.rollback(queue.state.history[0].id);
+  await drain(queue);
+  assert.equal(adapter.values.get(app.id).version, '1');
+  assert.equal(queue.state.history[0].operation, 'rollback');
+  assert.equal(queue.state.held[app.id], '2');
+  assert.equal(await queue.start('Schedule'), 0);
+});
+
+test('retry waits for a failed target to be idle and still on the planned version', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  const install = adapter.install;
+  adapter.install = async () => { throw new Error('Install failed'); };
+  await queue.start('Run now');
+  await drain(queue);
+  const current = adapter.values.get(app.id);
+  current.inProgress = true;
+  await assert.rejects(queue.retry(app.id), /target is busy/);
+  current.inProgress = false;
+  adapter.install = install;
+  await queue.retry(app.id);
+  await drain(queue);
+  assert.equal(queue.state.history[0].outcome, 'done');
+});
+
+test('a changed release is deferred after backup, before starting an install', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  await queue.start('Run now');
+  await queue.advance();
+  adapter.values.get(app.id).latest = '3';
+  await drain(queue);
+  assert.equal(queue.state.history[0].outcome, 'deferred');
+  assert.deepEqual(adapter.actions, [['backup', app.id]]);
+});
+
+test('schedule uses the configured calendar day and local time through a DST change', () => {
+  const settings = {...defaults, days: [0], time: '01:30', timezone: 'America/Los_Angeles'};
+  assert.equal(scheduleSlot(new Date('2026-11-01T08:29:59Z'), settings), null);
+  assert.equal(scheduleSlot(new Date('2026-11-01T08:30:00Z'), settings), '2026-11-01');
+  assert.equal(scheduleSlot(new Date('2026-11-01T09:30:00Z'), settings), '2026-11-01');
+  assert.equal(scheduleSlot(new Date('2026-11-02T08:00:00Z'), settings), null);
+});
