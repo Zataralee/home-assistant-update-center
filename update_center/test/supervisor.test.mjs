@@ -153,7 +153,7 @@ test('settings options discover backup mounts, Core-only agents, and single noti
     return {agents: [
       {agent_id: 'hassio.local', name: 'This system'},
       {agent_id: 'hassio.Backups', name: 'Backups'},
-      {agent_id: 'cloud.cloud', name: 'Cloud'},
+      {agent_id: 'cloud.cloud', name: 'cloud'},
     ]};
   };
   const options = await adapter.settingsOptions();
@@ -162,7 +162,7 @@ test('settings options discover backup mounts, Core-only agents, and single noti
     {value: 'Backups', label: 'Backups', disabled: false},
     {value: 'External', label: 'External', disabled: true},
   ]);
-  assert.deepEqual(options.otherDestinations, [{value: 'cloud.cloud', label: 'Cloud', disabled: true}]);
+  assert.deepEqual(options.otherDestinations, [{label: 'Home Assistant Cloud'}]);
   assert.deepEqual(options.notifications.map(({value, label}) => [value, label]), [
     ['notify.mobile_app_phone', 'Mobile app · Phone'],
     ['notify.send_message', 'Send a notification message'],

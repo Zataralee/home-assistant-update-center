@@ -156,7 +156,7 @@ export class SupervisorAdapter {
     const destinations = (mounts.value?.mounts || []).filter((mount) => mount.usage === 'backup')
       .map(({name, state}) => ({value: name, label: name, disabled: Boolean(state && state !== 'active')}));
     const otherDestinations = (agents.value?.agents || []).filter(({agent_id}) => !agent_id.startsWith('hassio.'))
-      .map(({agent_id, name}) => ({value: agent_id, label: name, disabled: true}));
+      .map(({agent_id, name}) => ({label: agent_id === 'cloud.cloud' ? 'Home Assistant Cloud' : name}));
     const targets = (states.value || []).filter(({entity_id, state}) => entity_id.startsWith('notify.') && state !== 'unavailable')
       .map(({entity_id, attributes}) => ({value: entity_id, label: attributes.friendly_name || entity_id}));
     const targetNames = new Map(targets.map(({value, label}) => [value.slice('notify.'.length), label]));

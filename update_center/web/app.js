@@ -299,7 +299,7 @@ function renderBackupAlertOptions(destination, action) {
     const unavailable = document.createElement('optgroup');
     unavailable.label = 'Unavailable for pre-update backups';
     unavailable.disabled = true;
-    for (const {label, value} of settingsOptions.otherDestinations) unavailable.append(new Option(label, value));
+    for (const {label} of settingsOptions.otherDestinations) unavailable.append(new Option(label));
     backupLocation.append(unavailable);
   }
   selectOptions(notificationAction, [
@@ -321,8 +321,8 @@ async function loadSettingsOptions() {
     if (!response.ok) throw new Error('Settings options unavailable');
     settingsOptions = await response.json();
   } catch {
-    settingsOptions = {...settingsOptions, destinations: [], otherDestinations: [], notifications: [], targets: [],
-      defaultMount: '', storageIncomplete: true, notificationsIncomplete: true};
+    settingsOptions = {destinations: [], otherDestinations: [], notifications: [], targets: [],
+      ...settingsOptions, storageIncomplete: true, notificationsIncomplete: true};
   } finally {
     settingsOptionsRequest = null;
   }

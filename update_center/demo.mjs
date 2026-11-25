@@ -79,7 +79,7 @@ export class DemoAdapter {
   async settingsOptions() {
     return {
       destinations: [{value: 'DemoBackups', label: 'DemoBackups'}],
-      otherDestinations: [{value: 'cloud.cloud', label: 'Home Assistant Cloud', disabled: true}],
+      otherDestinations: [{label: 'Home Assistant Cloud'}],
       defaultMount: 'DemoBackups',
       notifications: [
         {value: 'notify.mobile_app_demo_phone', label: 'Mobile app · Demo Phone', destination: 'Demo Phone'},

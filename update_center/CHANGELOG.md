@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Use the Home Assistant Cloud display name for the backup destination and omit account identifiers from unavailable destinations.
+
 ## 0.1.2
 
 - Populate the backup destination, notification action, and single notification target from Home Assistant.
