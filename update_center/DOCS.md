@@ -2,6 +2,8 @@
 
 Open **Open Web UI** to check the update queue. Scheduled updates start disabled. Use **Schedule & rules** to choose days, priority, backups, and notifications. The app runs one update at a time and pauses on failure.
 
+Under **Backups & alerts**, choose the default Supervisor location, local storage, or a configured backup mount. Home Assistant supplies the notification actions and entities. Pick the notification bell or one notification destination, save, then use **Test saved notification** to check delivery.
+
 To install community integration updates, accept the notice in Home Assistant's Marketplace and then select **Enable Marketplace updates** in Update Center.
 
 **Activity & recovery** shows the update history and available reverts. A restore can discard changes made since the selected backup.

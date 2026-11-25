@@ -146,6 +146,44 @@ export class SupervisorAdapter {
     }
   }
 
+  async settingsOptions() {
+    const [mounts, agents, actions, states] = await Promise.allSettled([
+      this.request('/mounts', undefined, {timeout: 8000}),
+      this.ws('backup/agents/info', {timeout: 8000}),
+      this.core('services', undefined, 8000),
+      this.core('states', undefined, 8000),
+    ]);
+    const destinations = (mounts.value?.mounts || []).filter((mount) => mount.usage === 'backup')
+      .map(({name, state}) => ({value: name, label: name, disabled: Boolean(state && state !== 'active')}));
+    const otherDestinations = (agents.value?.agents || []).filter(({agent_id}) => !agent_id.startsWith('hassio.'))
+      .map(({agent_id, name}) => ({value: agent_id, label: name, disabled: true}));
+    const targets = (states.value || []).filter(({entity_id, state}) => entity_id.startsWith('notify.') && state !== 'unavailable')
+      .map(({entity_id, attributes}) => ({value: entity_id, label: attributes.friendly_name || entity_id}));
+    const targetNames = new Map(targets.map(({value, label}) => [value.slice('notify.'.length), label]));
+    const notify = actions.value?.find(({domain}) => domain === 'notify')?.services || {};
+    const notifications = Object.entries(notify).filter(([service, description]) =>
+      service === 'send_message' || (!['notify', 'persistent_notification'].includes(service) && !description.target
+        && !Object.entries(description.fields || {}).some(([field, info]) =>
+          info.required && !['message', 'title'].includes(field))))
+      .map(([service, description]) => {
+        const mobile = service.startsWith('mobile_app_') ? service.slice('mobile_app_'.length) : '';
+        const destination = mobile ? targetNames.get(mobile) || mobile.replaceAll('_', ' ')
+          : description.name || service.replaceAll('_', ' ');
+        return {value: 'notify.' + service, label: service === 'send_message' ? 'Send a notification message'
+          : mobile ? 'Mobile app · ' + destination : destination, destination};
+      });
+    const sortByLabel = (left, right) => left.label.localeCompare(right.label);
+    return {
+      destinations: destinations.sort(sortByLabel),
+      otherDestinations: otherDestinations.sort(sortByLabel),
+      defaultMount: mounts.value?.default_backup_mount || '',
+      notifications: notifications.sort(sortByLabel),
+      targets: targets.sort(sortByLabel),
+      storageIncomplete: [mounts, agents].some((result) => result.status === 'rejected'),
+      notificationsIncomplete: [actions, states].some((result) => result.status === 'rejected'),
+    };
+  }
+
   async configureMarketplace() {
     let existing = null;
     try { existing = await this.core(bridgePath); }
@@ -316,7 +354,8 @@ export class SupervisorAdapter {
     try {
       const query = location ? `?location=${enc(location)}` : '';
       const found = await this.request(`/backups/${enc(slug)}/info${query}`);
-      if (location && !found.locations?.includes(location) && found.location !== location) return null;
+      const locations = found.locations || [found.location];
+      if (location && !locations.includes(location) && !(location === '.local' && locations.includes(null))) return null;
       return found;
     } catch (error) {
       if (error.status === 404) return null;
@@ -405,7 +444,7 @@ export class SupervisorAdapter {
   }
 
   async notify(alert, settings) {
-    if (!alert.coreDelivered) {
+    if (!settings.notifyAction && !alert.coreDelivered) {
       await this.core('services/persistent_notification/create', {
         title: 'Update Center', message: alert.message, notification_id: `update_center_${alert.id}`,
       });
@@ -415,8 +454,8 @@ export class SupervisorAdapter {
       const [domain, service] = settings.notifyAction.split('.');
       await this.core(`services/${domain}/${service}`, {
         title: 'Update Center', message: alert.message,
-        ...(settings.notifyTarget && {target: service === 'send_message' ? undefined : settings.notifyTarget}),
-        ...(service === 'send_message' && {entity_id: settings.notifyTarget}),
+        ...(service === 'send_message' ? {entity_id: settings.notifyTarget}
+          : settings.notifyTarget ? {target: settings.notifyTarget} : {}),
       });
     }
   }

@@ -68,11 +68,13 @@
             <section class="panel settings-card">
               <h2>Backups &amp; alerts</h2>
               <label class="switch-row"><span><strong>Back up before updates</strong><small>Verify the backup before starting each install.</small></span><input type="checkbox" name="backup"></label>
-              <label>Backup destination<input name="backupLocation" placeholder="Default Supervisor backup location" maxlength="128"></label>
-              <p class="field-note">Enter a configured backup mount name to save there. Backups stay available in Home Assistant.</p>
-              <label>Additional notification action<input name="notifyAction" placeholder="notify.mobile_app_your_phone" maxlength="80"></label>
-              <label>Notification target<input name="notifyTarget" placeholder="Optional, except for notify.send_message" maxlength="128"></label>
-              <div class="actions"><button type="button" class="secondary" id="test-alert">Test saved notifications</button></div>
+              <label>Backup destination<select name="backupLocation" aria-describedby="backup-location-note"></select></label>
+              <p class="field-note" id="backup-location-note"></p>
+              <label>Notification action<select name="notifyAction"></select></label>
+              <label>Notification target<select name="notifyTarget" aria-describedby="notify-target-note" disabled></select></label>
+              <p class="field-note" id="notify-target-note"></p>
+              <p class="field-note" id="notify-options-note" role="status" hidden></p>
+              <div class="actions"><button type="button" class="secondary" id="test-alert" disabled>Test saved notification</button></div>
             </section>
             <section class="panel settings-card priorities">
               <h2>Update priority</h2><p class="field-note">Updates run one at a time, from top to bottom. Uncheck a category to pause it.</p>
@@ -85,7 +87,7 @@
               <div class="actions"><button type="button" class="secondary" id="configure-marketplace">Enable Marketplace updates</button></div>
             </section>
           </div>
-          <div class="settings-footer"><button class="primary" type="submit">Save settings</button></div>
+          <div class="settings-footer"><button class="primary" type="submit" disabled>Save settings</button></div>
         </form>
       </section>
       <section id="history-page" hidden>

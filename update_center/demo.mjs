@@ -76,5 +76,18 @@ export class DemoAdapter {
     this.items.get(item.id).version = item.to;
   }
 
+  async settingsOptions() {
+    return {
+      destinations: [{value: 'DemoBackups', label: 'DemoBackups'}],
+      otherDestinations: [{value: 'cloud.cloud', label: 'Home Assistant Cloud', disabled: true}],
+      defaultMount: 'DemoBackups',
+      notifications: [
+        {value: 'notify.mobile_app_demo_phone', label: 'Mobile app · Demo Phone', destination: 'Demo Phone'},
+        {value: 'notify.send_message', label: 'Send a notification message'},
+      ],
+      targets: [{value: 'notify.demo_phone', label: 'Demo Phone'}],
+    };
+  }
+
   async notify() {}
 }

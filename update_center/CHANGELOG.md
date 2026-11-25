@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
+- Populate the backup destination, notification action, and single notification target from Home Assistant.
 - Show pending Marketplace updates when Home Assistant's update entities are disabled, missing, or skipped.
+- Add the Orbit app icon.
 
 ## 0.1.1
 

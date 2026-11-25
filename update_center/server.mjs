@@ -107,6 +107,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/view' && req.method === 'GET') {
       return send(res, 200, view());
     }
+    if (path === '/api/settings-options' && req.method === 'GET') {
+      return send(res, 200, await adapter.settingsOptions());
+    }
     const action = path.slice(5);
     if (req.method !== 'POST' || !Object.hasOwn(actions, action)) {
       return send(res, 404, {error: 'Action not found.'});

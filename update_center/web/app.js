@@ -20,6 +20,14 @@ let dirty = false;
 let ordering;
 let pending = false;
 let noticeTimer;
+let settingsOptions;
+let settingsOptionsRequest;
+let notificationTargetDraft = '';
+const genericNotification = 'notify.send_message';
+const backupLocation = $('[name="backupLocation"]');
+const backupEnabled = $('[name="backup"]');
+const notificationAction = $('[name="notifyAction"]');
+const notificationTarget = $('[name="notifyTarget"]');
 
 function node(tag, text, css) {
   const element = document.createElement(tag);
@@ -229,6 +237,7 @@ function renderPriority(included) {
         [ordering[index], ordering[neighbor]] = [ordering[neighbor], ordering[index]];
         dirty = true;
         renderPriority(checked);
+        renderSettingsButtons();
         $('#priorities').children[neighbor].querySelector('label input').focus();
       });
       change.disabled = index + shift < 0 || index + shift >= ordering.length;
@@ -239,11 +248,95 @@ function renderPriority(included) {
   }));
 }
 
+function selectOptions(select, options, selected) {
+  if (selected && !options.some((option) => option.value === selected)) {
+    options = [...options, {value: selected, label: 'Saved · ' + selected + ' (not currently listed)'}];
+  }
+  select.replaceChildren(...options.map(({label, value, disabled}) => {
+    const option = new Option(label, value);
+    option.disabled = Boolean(disabled);
+    return option;
+  }));
+  select.value = selected;
+}
+
+function renderBackupLocation() {
+  backupLocation.disabled = !backupEnabled.checked;
+  $('#backup-location-note').textContent = !backupEnabled.checked ? 'Turn on pre-update backups to choose a destination.'
+    : !settingsOptions ? 'Loading backup destinations from Home Assistant…'
+    : settingsOptions.storageIncomplete ? 'Some backup destinations could not be loaded.'
+    : 'Storage configured for Supervisor backups appears here when available.';
+}
+
+function renderNotificationTarget() {
+  const action = notificationAction.value;
+  const needsTarget = action === genericNotification;
+  notificationTarget.disabled = !needsTarget;
+  notificationTarget.required = needsTarget;
+  if (needsTarget) {
+    selectOptions(notificationTarget, [
+      {value: '', label: 'Select a notification target', disabled: true}, ...(settingsOptions?.targets || []),
+    ], notificationTargetDraft);
+    $('#notify-target-note').textContent = 'Select one notification entity.';
+  } else {
+    const selected = settingsOptions?.notifications.find(({value}) => value === action);
+    const legacyTarget = action && action === view.settings.notifyAction && view.settings.notifyTarget;
+    const destination = legacyTarget || (action ? selected?.destination || action : 'Home Assistant');
+    notificationTarget.replaceChildren(new Option(destination, ''));
+    $('#notify-target-note').textContent = 'This action already has a destination.';
+  }
+}
+
+function renderBackupAlertOptions(destination, action) {
+  const defaultMount = settingsOptions?.defaultMount;
+  selectOptions(backupLocation, [
+    {value: '', label: defaultMount ? 'Default Supervisor location · ' + defaultMount : 'Default Supervisor location'},
+    {value: '.local', label: 'On this system'},
+    ...(settingsOptions?.destinations || []).map((option) => option.disabled
+      ? {...option, label: option.label + ' · offline'} : option),
+  ], destination);
+  if (settingsOptions?.otherDestinations.length) {
+    const unavailable = document.createElement('optgroup');
+    unavailable.label = 'Unavailable for pre-update backups';
+    unavailable.disabled = true;
+    for (const {label, value} of settingsOptions.otherDestinations) unavailable.append(new Option(label, value));
+    backupLocation.append(unavailable);
+  }
+  selectOptions(notificationAction, [
+    {value: '', label: 'Home Assistant notification bell'}, ...(settingsOptions?.notifications || []),
+  ], action);
+  const note = $('#notify-options-note');
+  note.textContent = !settingsOptions ? 'Loading notification options from Home Assistant…'
+    : settingsOptions.notificationsIncomplete ? 'Some notification options could not be loaded.' : '';
+  note.hidden = !note.textContent;
+  renderBackupLocation();
+  renderNotificationTarget();
+}
+
+async function loadSettingsOptions() {
+  if (settingsOptionsRequest) return;
+  settingsOptionsRequest = fetch('./api/settings-options', {cache: 'no-store'});
+  try {
+    const response = await settingsOptionsRequest;
+    if (!response.ok) throw new Error('Settings options unavailable');
+    settingsOptions = await response.json();
+  } catch {
+    settingsOptions = {...settingsOptions, destinations: [], otherDestinations: [], notifications: [], targets: [],
+      defaultMount: '', storageIncomplete: true, notificationsIncomplete: true};
+  } finally {
+    settingsOptionsRequest = null;
+  }
+  if (view && page === 'schedule') {
+    renderBackupAlertOptions(backupLocation.value, notificationAction.value);
+    renderSettingsButtons();
+  }
+}
+
 function populateSettings() {
   if (!view || dirty) return;
   const form = $('#settings');
   const settings = view.settings;
-  for (const key of ['time', 'timezone', 'backupLocation', 'notifyAction', 'notifyTarget']) {
+  for (const key of ['time', 'timezone']) {
     form.elements.namedItem(key).value = settings[key];
   }
   for (const key of ['enabled', 'backup']) form.elements.namedItem(key).checked = settings[key];
@@ -260,6 +353,8 @@ function populateSettings() {
   }));
   ordering = [...settings.priority];
   renderPriority(new Set(settings.included));
+  notificationTargetDraft = settings.notifyAction === genericNotification ? settings.notifyTarget : '';
+  renderBackupAlertOptions(settings.backupLocation, settings.notifyAction);
 }
 
 function recoveryText(item) {
@@ -354,13 +449,18 @@ function renderSupport() {
     : 'Opening a draft shares this preview with GitHub. GitHub creates the issue when you submit it there.';
 }
 
+function renderSettingsButtons() {
+  const missingTarget = notificationAction.value === genericNotification && !notificationTarget.value;
+  $('#settings').querySelector('button[type="submit"]').disabled = pending || !dirty || missingTarget;
+  $('#test-alert').disabled = pending || dirty;
+}
+
 function render() {
   $('#demo').hidden = !view.demo;
   if (page === 'queue') renderQueue();
   if (page === 'history') renderHistory();
   if (page === 'support') renderSupport();
-  $('#settings').querySelector('button[type="submit"]').disabled = pending;
-  $('#test-alert').disabled = pending;
+  renderSettingsButtons();
   $('#configure-marketplace').disabled = pending || view.marketplaceReady || Boolean(view.run);
   $('#marketplace-status').textContent = view.marketplaceReady
     ? 'Enabled. Marketplace installs and reverts use the Update Center installer automation.'
@@ -376,7 +476,10 @@ function showPage(next) {
     $('#' + tab.dataset.page + '-page').hidden = !selected;
   }
   $('#section-title').textContent = {queue: 'Maintenance', schedule: 'Configuration', history: 'Activity', support: 'Support'}[page];
-  if (page === 'schedule') populateSettings();
+  if (page === 'schedule') {
+    populateSettings();
+    loadSettingsOptions();
+  }
   if (view) render();
 }
 
@@ -417,15 +520,25 @@ $('#configure-marketplace').addEventListener('click', () => {
   confirm('Enable Marketplace updates?', 'This adds the Update Center Marketplace installer automation in Home Assistant. Marketplace requires an administrator to accept its notice before the automation can install updates.',
     'Add installer', () => action('configure-marketplace', {}, 'Marketplace installer configured.'));
 });
-$('#settings').addEventListener('input', () => { dirty = true; });
+$('#settings').addEventListener('input', (event) => {
+  if (!view) return;
+  dirty = true;
+  if (event.target === backupEnabled) renderBackupLocation();
+  if (event.target === notificationAction) renderNotificationTarget();
+  if (event.target === notificationTarget) notificationTargetDraft = notificationTarget.value;
+  renderSettingsButtons();
+});
 $('#settings').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (!view || !event.currentTarget.reportValidity()) return;
   const form = new FormData(event.currentTarget);
+  const notifyAction = notificationAction.value;
+  const notifyTarget = notifyAction === genericNotification ? notificationTarget.value
+    : notifyAction && notifyAction === view.settings.notifyAction ? view.settings.notifyTarget : '';
   action('settings', {settings: {
     enabled: form.has('enabled'), backup: form.has('backup'),
     days: form.getAll('day').map(Number), time: form.get('time'), timezone: form.get('timezone').trim(),
-    notifyAction: form.get('notifyAction').trim(), notifyTarget: form.get('notifyTarget').trim(),
-    backupLocation: form.get('backupLocation').trim(), priority: ordering,
+    notifyAction, notifyTarget, backupLocation: backupLocation.value, priority: ordering,
     shareDiagnostics: view.settings.shareDiagnostics,
     included: form.getAll('category'), excluded: form.get('excluded').split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
   }}, 'Settings saved.');

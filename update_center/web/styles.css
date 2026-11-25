@@ -19,10 +19,10 @@
 * { box-sizing: border-box; }
 body { margin: 0; display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: 100vh; }
 [hidden] { display: none !important; }
-button, input, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .48; cursor: default; }
-button, a, input, textarea { outline-offset: 4px; }
+button, a, input, select, textarea { outline-offset: 4px; }
 :focus-visible { outline: 2px solid var(--accent); }
 a { color: var(--accent); }
 h1, h2, p { margin: 0; }
@@ -98,8 +98,9 @@ th:last-child, td:last-child { padding-right: 20px; }
 .settings-card { padding: 22px; display: grid; align-content: start; gap: 15px; }
 .priorities { grid-column: 1 / -1; }
 .settings-card label, legend { font-size: 13px; color: #dce3f4; }
-.settings-card label > :is(input:not([type="checkbox"]),textarea) { display: block; margin-top: 6px; width: 100%; }
-input:not([type="checkbox"]), textarea { background: #101625; color: var(--text); border: 1px solid #35415b; border-radius: 7px; min-height: 38px; padding: 8px 10px; }
+.settings-card label > :is(input:not([type="checkbox"]), select, textarea) { display: block; margin-top: 6px; width: 100%; }
+input:not([type="checkbox"]), select, textarea { background: #101625; color: var(--text); border: 1px solid #35415b; border-radius: 7px; min-height: 38px; padding: 8px 10px; }
+select:disabled { color: var(--muted); }
 input::placeholder, textarea::placeholder { color: #9ca8c2; }
 input[type="checkbox"] { accent-color: #aab6ff; width: 17px; height: 17px; margin: 0; }
 textarea { resize: vertical; }

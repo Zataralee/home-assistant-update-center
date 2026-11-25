@@ -126,3 +126,81 @@ test('native Marketplace calls the automation and observes 2026.11 restart repai
   assert.equal(body.version, '2');
   assert.equal((await adapter.observe(item)).restart, true);
 });
+
+test('settings options discover backup mounts, Core-only agents, and single notification destinations', async () => {
+  const adapter = fixture();
+  adapter.request = async (path) => {
+    if (path === '/mounts') return {default_backup_mount: 'Backups', mounts: [
+      {name: 'Backups', usage: 'backup', state: 'active', server: 'example.test'},
+      {name: 'External', usage: 'backup', state: 'inactive'},
+      {name: 'Media', usage: 'media', state: 'active'},
+    ]};
+    if (path === '/core/api/services') return [{domain: 'notify', services: {
+      notify: {}, persistent_notification: {},
+      mobile_app_phone: {fields: {message: {required: true}}},
+      send_message: {target: {entity: {domain: 'notify'}}},
+      address_required: {fields: {target: {required: true}}},
+    }}];
+    if (path === '/core/api/states') return [
+      {entity_id: 'notify.phone', state: 'unknown', attributes: {friendly_name: 'Phone'}},
+      {entity_id: 'notify.offline', state: 'unavailable', attributes: {}},
+      {entity_id: 'update.card', state: 'on', attributes: {}},
+    ];
+    throw new Error('Unexpected path');
+  };
+  adapter.ws = async (type) => {
+    assert.equal(type, 'backup/agents/info');
+    return {agents: [
+      {agent_id: 'hassio.local', name: 'This system'},
+      {agent_id: 'hassio.Backups', name: 'Backups'},
+      {agent_id: 'cloud.cloud', name: 'Cloud'},
+    ]};
+  };
+  const options = await adapter.settingsOptions();
+  assert.equal(options.defaultMount, 'Backups');
+  assert.deepEqual(options.destinations, [
+    {value: 'Backups', label: 'Backups', disabled: false},
+    {value: 'External', label: 'External', disabled: true},
+  ]);
+  assert.deepEqual(options.otherDestinations, [{value: 'cloud.cloud', label: 'Cloud', disabled: true}]);
+  assert.deepEqual(options.notifications.map(({value, label}) => [value, label]), [
+    ['notify.mobile_app_phone', 'Mobile app · Phone'],
+    ['notify.send_message', 'Send a notification message'],
+  ]);
+  assert.deepEqual(options.targets, [{value: 'notify.phone', label: 'Phone'}]);
+  assert.equal(options.storageIncomplete, false);
+  assert.equal(options.notificationsIncomplete, false);
+  adapter.ws = async () => { throw new Error('Backup agents unavailable'); };
+  const partial = await adapter.settingsOptions();
+  assert.equal(partial.storageIncomplete, true);
+  assert.deepEqual(partial.destinations, options.destinations);
+  assert.deepEqual(partial.notifications, options.notifications);
+});
+
+test('alert calls exactly one destination for the bell, a device action, or a notify entity', async () => {
+  const adapter = fixture();
+  const alert = {id: 'test', message: 'Hello'};
+  await adapter.notify({...alert}, {notifyAction: '', notifyTarget: ''});
+  await adapter.notify({...alert}, {notifyAction: 'notify.mobile_app_phone', notifyTarget: ''});
+  await adapter.notify({...alert}, {notifyAction: 'notify.send_message', notifyTarget: 'notify.phone'});
+  assert.deepEqual(adapter.calls, [
+    ['/core/api/services/persistent_notification/create', {
+      title: 'Update Center', message: 'Hello', notification_id: 'update_center_test',
+    }],
+    ['/core/api/services/notify/mobile_app_phone', {title: 'Update Center', message: 'Hello'}],
+    ['/core/api/services/notify/send_message', {title: 'Update Center', message: 'Hello', entity_id: 'notify.phone'}],
+  ]);
+});
+
+test('explicit local backup selection verifies the Supervisor null locality', async () => {
+  const adapter = fixture();
+  const result = {slug: 'archive', location: null, locations: [null]};
+  adapter.request = async (path) => {
+    assert.equal(path, '/backups/archive/info?location=.local');
+    return result;
+  };
+  assert.deepEqual(await adapter.findBackup('archive', '', '.local'), result);
+  result.location = 'Backups';
+  result.locations = ['Backups'];
+  assert.equal(await adapter.findBackup('archive', '', '.local'), null);
+});

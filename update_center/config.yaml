@@ -1,5 +1,5 @@
 name: Update Center
-version: "0.1.1"
+version: "0.1.2"
 slug: update_center
 description: Schedule, install, and recover Home Assistant updates from one queue.
 arch:
