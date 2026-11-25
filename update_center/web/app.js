@@ -154,6 +154,7 @@ function buildRow(item, position, active) {
       const retry = button('Retry', () => action('retry', {id: item.id}, 'Update queued again.'));
       retry.disabled = pending;
       controls.append(document.createTextNode(' '), retry);
+      controls.append(document.createTextNode(' '), button('Report', () => showPage('support')));
     }
   } else if (!active && view.held[item.id] === item.to) {
     controls.append(button('Release', () => action('release', {id: item.id}, 'Update released.')));
@@ -318,10 +319,46 @@ function renderHistory() {
     : [node('p', 'No alerts.')]));
 }
 
+function renderSupport() {
+  const offer = $('#share-diagnostics');
+  const include = $('#include-diagnostics');
+  if (!pending) offer.checked = view.settings.shareDiagnostics === true;
+  offer.disabled = pending;
+  const diagnostics = view.support.diagnostics;
+  $('#include-diagnostics-row').hidden = !diagnostics;
+  if (!diagnostics) include.checked = false;
+  const title = $('#report-title').value.trim();
+  const details = $('#report-details').value.trim();
+  const sections = ['## What happened?', details, '', 'Update Center ' + view.support.version];
+  if (include.checked && diagnostics) {
+    sections.push('', '## Opt-in diagnostic excerpt', '```json', JSON.stringify(diagnostics, null, 2), '```');
+  }
+  const body = sections.join('\n');
+  $('#report-preview').value = body;
+  $('#copy-report').disabled = !details || pending;
+  const link = $('#open-report');
+  const target = new URL(view.support.issueUrl);
+  target.searchParams.set('title', title);
+  target.searchParams.set('body', body);
+  const long = target.href.length > 7000;
+  if (title && details && !pending) {
+    link.href = long ? view.support.issueUrl : target.href;
+    link.removeAttribute('aria-disabled');
+  } else {
+    link.removeAttribute('href');
+    link.setAttribute('aria-disabled', 'true');
+  }
+  link.textContent = long ? 'Open blank GitHub issue' : 'Open GitHub draft';
+  $('#report-handoff').textContent = long
+    ? 'This draft is too long to prefill. Copy the reviewed report and paste it into GitHub.'
+    : 'Opening a draft shares this preview with GitHub. GitHub creates the issue when you submit it there.';
+}
+
 function render() {
   $('#demo').hidden = !view.demo;
   if (page === 'queue') renderQueue();
   if (page === 'history') renderHistory();
+  if (page === 'support') renderSupport();
   $('#settings').querySelector('button[type="submit"]').disabled = pending;
   $('#test-alert').disabled = pending;
   $('#configure-marketplace').disabled = pending || view.marketplaceReady || Boolean(view.run);
@@ -330,20 +367,43 @@ function render() {
     : 'Accept the Marketplace notice in Home Assistant, then enable the installer automation here.';
 }
 
-for (const tab of document.querySelectorAll('[data-page]')) {
-  tab.addEventListener('click', () => {
-    page = tab.dataset.page;
-    for (const other of document.querySelectorAll('[data-page]')) {
-      const selected = other === tab;
-      if (selected) other.setAttribute('aria-current', 'page');
-      else other.removeAttribute('aria-current');
-      $('#' + other.dataset.page + '-page').hidden = !selected;
-    }
-    $('#section-title').textContent = {queue: 'Maintenance', schedule: 'Configuration', history: 'Activity'}[page];
-    if (page === 'schedule') populateSettings();
-    if (view) render();
-  });
+function showPage(next) {
+  page = next;
+  for (const tab of document.querySelectorAll('[data-page]')) {
+    const selected = tab.dataset.page === next;
+    if (selected) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+    $('#' + tab.dataset.page + '-page').hidden = !selected;
+  }
+  $('#section-title').textContent = {queue: 'Maintenance', schedule: 'Configuration', history: 'Activity', support: 'Support'}[page];
+  if (page === 'schedule') populateSettings();
+  if (view) render();
 }
+
+for (const tab of document.querySelectorAll('[data-page]')) {
+  tab.addEventListener('click', () => showPage(tab.dataset.page));
+}
+
+for (const selector of ['#report-title', '#report-details', '#include-diagnostics']) {
+  $(selector).addEventListener('input', () => { if (view) renderSupport(); });
+}
+$('#share-diagnostics').addEventListener('change', (event) => action('diagnostic-sharing', {
+  enabled: event.currentTarget.checked,
+}, 'Diagnostic preference saved.'));
+$('#copy-report').addEventListener('click', async () => {
+  const preview = $('#report-preview');
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(preview.value);
+    else {
+      preview.select();
+      if (!document.execCommand('copy')) throw new Error('Clipboard access unavailable.');
+    }
+    showNotice('Report copied.');
+  } catch {
+    preview.select();
+    showNotice('Use your browser’s Copy command to copy the selected report.');
+  }
+});
 
 $('#scan').addEventListener('click', () => action('scan', {}, 'Update sources checked.'));
 $('#start').addEventListener('click', () => {
@@ -366,6 +426,7 @@ $('#settings').addEventListener('submit', (event) => {
     days: form.getAll('day').map(Number), time: form.get('time'), timezone: form.get('timezone').trim(),
     notifyAction: form.get('notifyAction').trim(), notifyTarget: form.get('notifyTarget').trim(),
     backupLocation: form.get('backupLocation').trim(), priority: ordering,
+    shareDiagnostics: view.settings.shareDiagnostics,
     included: form.getAll('category'), excluded: form.get('excluded').split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
   }}, 'Settings saved.');
 });

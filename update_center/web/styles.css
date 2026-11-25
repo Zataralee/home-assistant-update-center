@@ -113,6 +113,11 @@ legend { margin-bottom: 7px; }
 .priority-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 7px 0; }
 .priority-row label { display: flex; flex: 1; gap: 9px; align-items: center; }
 .settings-footer { margin-top: 15px; display: flex; justify-content: flex-end; }
+.issue-link { display: inline-flex; align-items: center; text-decoration: none; }
+.issue-link[aria-disabled="true"] { opacity: .48; cursor: default; }
+.issue-link[aria-disabled="true"]:hover { background: var(--primary); }
+.support-grid textarea { line-height: 1.5; }
+#report-preview { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 dialog { width: min(460px, calc(100% - 34px)); background: var(--surface); border: 1px solid #4b5777; border-radius: 14px; color: var(--text); padding: 24px; }
 dialog::backdrop { background: #080b17b7; }
 dialog p { margin: 11px 0 20px; color: var(--muted); line-height: 1.55; }

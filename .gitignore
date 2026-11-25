@@ -1,0 +1,9 @@
+.env
+.env.*
+*.local
+*.log
+*.tar
+*.zip
+node_modules/
+update-center.json*
+build-info.json

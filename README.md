@@ -4,17 +4,17 @@ Update Center is a local Home Assistant OS app for Core 2026.11 and later. It di
 
 ## Try the dashboard locally
 
-Run this in the app directory with Node.js 24.
+Run this from the repository root with Node.js 24.
 
 ```powershell
-node server.mjs --demo
+node update_center/server.mjs --demo
 ```
 
 Open [the local demo](http://127.0.0.1:8099). Demo mode binds to loopback and uses simulated updates and restores. It starts with a clean queue and settings on each launch.
 
 ## Install on Home Assistant OS
 
-1. Copy this directory into the host's `local_apps` share as `update_center`. Some installations expose the same share as `addons`. The app directory must contain `config.yaml`, `Dockerfile`, the JavaScript modules, and `web/`.
+1. Copy the `update_center` directory into the host's `local_apps` share. Some installations expose the same share as `addons`. From Windows PowerShell 7, `./scripts/Copy-VerifiedApp.ps1 -AppsShare '\\homeassistant\local_apps'` copies and verifies the exact app files on GitHub's `main` branch.
 2. Open **Settings → Apps → App store** and reload the store from its menu. Open **Update Center** in the local apps section, install it, and start it.
 3. Choose **Open Web UI**. Enable **Show in sidebar** if you want direct access. The app uses administrator-only ingress, the Supervisor manager role, and the Core API. It has no published network port.
 4. Open **Schedule & rules** to choose days, a start time, update priorities, backups, and an optional notification action. Scheduled installs start disabled. Use **Check for updates** to review the plan before enabling them.
@@ -43,8 +43,20 @@ With backups enabled, Update Center verifies a Supervisor backup before installi
 
 Reverts require confirmation. A successful revert holds that specific release from future runs until you release it or a different version becomes available. Restores can discard changes made after the backup. Device updates that Home Assistant only reports are visible for manual follow-up. Devices that never expose update information to Home Assistant and services managed outside it are outside discovery.
 
+## Issue reports and privacy
+
+Open **Report an issue** and write a title and description. Review the body before opening the GitHub draft. GitHub receives the reviewed draft when you open it and publishes the issue when you submit it on GitHub. Issues are visible to everyone who can access the repository. Update Center works without GitHub credentials and sends no background telemetry.
+
+**Offer diagnostic logs** is off on new installations and on upgrades from releases without the setting. With it enabled, each report still starts without diagnostics. Select **Include diagnostics in this report** to preview an excerpt of up to eight recent update operations. The excerpt contains only update categories, operation types, steps, outcomes, and whether a backup was recorded. It excludes raw error text, entity names and IDs, passwords and tokens, network addresses, device versions, backup references, and timestamps. Update Center keeps your draft in the browser. Review any private information you enter into the description yourself.
+
+## Git and releases
+
+Run the checks, commit the change, and push to GitHub before deploying. GitHub Actions runs the tests on every push and pull request. The Windows copy script checks the remote revision and sources the installation from that Git commit.
+
+Once a release is verified and published, users can add the public repository under **Settings → Apps → Install app → Repositories**. This is a Home Assistant OS app repository. Home Assistant's separate Marketplace installs integrations, dashboard resources, themes, and templates.
+
 ## Verification
 
-`node --test` exercises the queue and simulated Supervisor/Core responses. The browser demo exercises the full interface, including a simulated update and revert. Live HAOS installs, host reboots, and backup restores require validation on a test instance.
+`node --test update_center/test/*.test.mjs` exercises the queue, simulated Supervisor/Core responses, and diagnostic privacy. The browser demo exercises the full interface, including a simulated update and revert.
 
 [Home Assistant app ingress](https://contributors.home-assistant.io/apps/guides/ingress/) · [Supervisor backups](https://contributors.home-assistant.io/apps/supervisor-api/backups/) · [OS update and boot slots](https://contributors.home-assistant.io/apps/supervisor-api/host/#os) · [Marketplace updates](https://www.home-assistant.io/integrations/marketplace/#keeping-installations-up-to-date)

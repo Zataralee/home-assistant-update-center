@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Conflict, UpdateQueue, categories } from './queue.mjs';
 import { SupervisorAdapter } from './supervisor.mjs';
 import { DemoAdapter } from './demo.mjs';
+import { issueSupport } from './support.mjs';
 
 const demo = process.argv.includes('--demo');
 const port = Number(process.env.PORT || 8099);
@@ -14,6 +15,8 @@ const data = demo ? mkdtempSync(join(tmpdir(), 'ha-update-center-'))
 const adapter = demo ? new DemoAdapter() : new SupervisorAdapter(process.env.SUPERVISOR_TOKEN);
 const queue = new UpdateQueue(adapter, join(data, 'update-center.json'));
 const root = fileURLToPath(new URL('./web/', import.meta.url));
+const {version} = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const view = () => ({...queue.view(), categories, support: issueSupport(queue.state, version)});
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -68,6 +71,7 @@ const actions = {
   retry: ({id}) => queue.retry(id),
   release: ({id}) => queue.release(id),
   settings: ({settings}) => queue.settings(settings),
+  'diagnostic-sharing': ({enabled}) => queue.setSharing(enabled),
   'configure-marketplace': async () => {
     await adapter.configureMarketplace();
     await queue.scan();
@@ -101,7 +105,7 @@ const server = createServer(async (req, res) => {
       return send(res, 403, {error: 'A Home Assistant administrator is required.'});
     }
     if (path === '/api/view' && req.method === 'GET') {
-      return send(res, 200, {...queue.view(), categories});
+      return send(res, 200, view());
     }
     const action = path.slice(5);
     if (req.method !== 'POST' || !Object.hasOwn(actions, action)) {
@@ -109,10 +113,10 @@ const server = createServer(async (req, res) => {
     }
     const body = await bodyOf(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Conflict('Expected a JSON object.');
-    const result = ['pause', 'cancel'].includes(action)
+    const result = ['pause', 'cancel', 'diagnostic-sharing'].includes(action)
       ? actions[action](body)
       : await queue.exclusive(() => actions[action](body));
-    return send(res, 200, {result, view: {...queue.view(), categories}});
+    return send(res, 200, {result, view: view()});
   } catch (error) {
     send(res, error instanceof Conflict ? 409 : error.transient ? 503 : 500, {error: error.message});
   }

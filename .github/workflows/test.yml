@@ -1,0 +1,21 @@
+name: Verify Update Center
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: update_center
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - run: node --test
+      - run: find . -type f \( -name '*.mjs' -o -name '*.js' \) -exec node --check {} \;

@@ -24,6 +24,7 @@ export const defaults = {
   backupLocation: '',
   notifyAction: '',
   notifyTarget: '',
+  shareDiagnostics: false,
 };
 
 export class Conflict extends Error {}
@@ -33,8 +34,9 @@ function validateSettings(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
     throw new Conflict('Settings must be an object.');
   }
-  const result = Object.fromEntries(Object.keys(defaults).map((key) => [key, settings[key]]));
+  const result = Object.fromEntries(Object.keys(defaults).map((key) => [key, settings[key] ?? defaults[key]]));
   if (typeof result.enabled !== 'boolean' || typeof result.backup !== 'boolean'
+    || typeof result.shareDiagnostics !== 'boolean'
     || !Array.isArray(result.days) || !result.days.length
     || result.days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
     || typeof result.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(result.time)
@@ -94,6 +96,7 @@ function readJournal(path) {
   try {
     const state = JSON.parse(readFileSync(path, 'utf8'));
     if (state.schema !== 1) throw new Error('Unsupported journal version.');
+    state.settings = {...defaults, ...state.settings, shareDiagnostics: state.settings?.shareDiagnostics === true};
     return state;
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
@@ -159,6 +162,12 @@ export class UpdateQueue {
 
   settings(input) {
     this.state.settings = validateSettings(input);
+    this.save();
+  }
+
+  setSharing(enabled) {
+    if (typeof enabled !== 'boolean') throw new Conflict('Choose whether to offer diagnostics in reports.');
+    this.state.settings.shareDiagnostics = enabled;
     this.save();
   }
 
@@ -264,22 +273,23 @@ export class UpdateQueue {
     this.save();
   }
 
-  record(run, item, outcome) {
+  record(run, item, outcome, step) {
     this.state.history.unshift({
       id: randomUUID(), date: at(), source: run.source, name: item.name, outcome,
-      item: structuredClone(item), operation: run.operation || 'install',
+      item: structuredClone(item), operation: run.operation || 'install', step,
     });
     this.state.history = this.state.history.slice(0, 150);
   }
 
   finish(run, item, status, detail = '') {
+    const step = item.stage || 'prepare';
     item.status = status;
     item.detail = detail;
     delete item.stage;
     if (status === 'done' && run.operation === 'rollback') {
       this.state.held[item.id] = item.from;
     }
-    this.record(run, item, status);
+    this.record(run, item, status, step);
     this.save();
   }
 

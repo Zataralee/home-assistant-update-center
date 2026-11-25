@@ -18,6 +18,7 @@
       <button class="nav-button" data-page="queue" aria-current="page"><span aria-hidden="true">☰</span> Update queue</button>
       <button class="nav-button" data-page="schedule"><span aria-hidden="true">◷</span> Schedule &amp; rules</button>
       <button class="nav-button" data-page="history"><span aria-hidden="true">↶</span> Activity &amp; recovery</button>
+      <button class="nav-button" data-page="support"><span aria-hidden="true">?</span> Report an issue</button>
     </nav>
     <div class="sidebar-status"><i class="dot" id="connection-dot"></i><span id="connection">Connecting</span></div>
   </aside>
@@ -98,6 +99,35 @@
           <div id="history-empty" class="empty" hidden>Completed operations will appear here.</div>
         </div>
         <div class="panel issue-panel"><h2>Alerts</h2><div id="alerts"></div></div>
+      </section>
+      <section id="support-page" hidden>
+        <div class="page-heading"><h1>Report an issue</h1><p>Prepare a report here, then review and submit it on GitHub.</p></div>
+        <div class="settings-grid support-grid">
+          <section class="panel settings-card">
+            <h2>Issue details</h2>
+            <label>Title<input id="report-title" maxlength="120" placeholder="Summarize the issue"></label>
+            <label>What happened?<textarea id="report-details" rows="7" maxlength="1800"
+              placeholder="Describe what you expected and what happened."></textarea></label>
+            <label class="switch-row">
+              <span><strong>Offer diagnostic logs</strong><small>Off by default. An opt-in excerpt can be included in an individual report.</small></span>
+              <input type="checkbox" id="share-diagnostics">
+            </label>
+            <label class="switch-row" id="include-diagnostics-row" hidden>
+              <span><strong>Include diagnostics in this report</strong><small>Recent update types, stages, and outcomes only.</small></span>
+              <input type="checkbox" id="include-diagnostics">
+            </label>
+            <p class="field-note">Keep passwords, entity names, network addresses, and other private details out of your description.</p>
+          </section>
+          <section class="panel settings-card">
+            <h2>Review your report</h2>
+            <label>Issue body<textarea id="report-preview" rows="14" readonly></textarea></label>
+            <p class="field-note" id="report-handoff">Opening a draft shares this preview with GitHub. GitHub creates the issue when you submit it there.</p>
+            <div class="actions">
+              <button class="secondary" type="button" id="copy-report">Copy report</button>
+              <a class="primary issue-link" id="open-report" target="_blank" rel="noopener noreferrer" aria-disabled="true">Open GitHub draft</a>
+            </div>
+          </section>
+        </div>
       </section>
     </div>
   </main>
