@@ -38,7 +38,7 @@
           </div>
         </div>
         <div class="metrics" id="metrics"></div>
-        <div class="panel queue-panel">
+        <div class="panel queue-panel" id="planned-order">
           <div class="panel-head"><div><h2 id="queue-heading">Planned order</h2><p id="queue-description"></p></div>
             <div class="run-actions" id="run-actions"></div>
           </div>
@@ -51,6 +51,17 @@
           <div class="empty" id="queue-empty" hidden></div>
           <footer class="panel-footer" id="scan-time"></footer>
         </div>
+        <section class="panel queue-panel" id="attention-view" aria-labelledby="attention-heading" hidden>
+          <div class="panel-head">
+            <div><h2 id="attention-heading">Needs attention</h2><p id="attention-summary"></p></div>
+            <button type="button" class="secondary" id="back-to-plan">Back to planned order</button>
+          </div>
+          <div id="attention-rows"></div>
+          <div id="attention-empty" class="empty" hidden>No updates need attention.</div>
+          <div id="attention-batch" class="panel-footer actions" hidden>
+            <button type="button" class="primary" id="review-selected" disabled>Review selected</button>
+          </div>
+        </section>
         <div class="panel issue-panel" id="source-errors" hidden></div>
       </section>
       <section id="schedule-page" hidden>

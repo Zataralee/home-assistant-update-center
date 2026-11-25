@@ -23,6 +23,9 @@ let noticeTimer;
 let settingsOptions;
 let settingsOptionsRequest;
 let notificationTargetDraft = '';
+let attentionOpen = false;
+let reviewedUpdate = null;
+const selectedUpdates = new Set();
 const genericNotification = 'notify.send_message';
 const backupLocation = $('[name="backupLocation"]');
 const backupEnabled = $('[name="backup"]');
@@ -69,9 +72,10 @@ async function load() {
     if (!response.ok) throw new Error(result.error || 'Unable to reach Update Center.');
     if (pending) return;
     const first = !view;
+    const changed = JSON.stringify(result) !== JSON.stringify(view);
     view = result;
     if (first && page === 'schedule') populateSettings();
-    render();
+    if (changed) render();
     connected(true);
   } catch (error) {
     connected(false);
@@ -82,7 +86,8 @@ async function load() {
 async function action(name, body = {}, success) {
   if (pending) return;
   pending = true;
-  showNotice(name === 'scan' || name === 'start' ? 'Checking update sources…' : '');
+  showNotice(name === 'scan' || name === 'start' ? 'Checking update sources…'
+    : name === 'enable-marketplace-updates' ? 'Enabling selected Marketplace updates…' : '');
   if (view) render();
   try {
     const response = await fetch('./api/' + name, {
@@ -97,7 +102,9 @@ async function action(name, body = {}, success) {
       dirty = false;
       populateSettings();
     }
-    showNotice(typeof success === 'function' ? success(result.result) : success);
+    const notice = typeof success === 'function' ? success(result.result) : success;
+    if (notice && typeof notice === 'object') showNotice(notice.message, notice.error);
+    else showNotice(notice);
   } catch (error) {
     showNotice(error.message, true);
   } finally {
@@ -125,8 +132,8 @@ function formatTime(value) {
   }).format(new Date(value));
 }
 
-function metric(value, text) {
-  const card = node('div', undefined, 'metric');
+function metric(value, text, onClick) {
+  const card = onClick ? button('', onClick, 'metric') : node('div', undefined, 'metric');
   card.append(node('strong', value), node('span', text));
   return card;
 }
@@ -145,12 +152,102 @@ function updateCell(item) {
   return cell;
 }
 
+function confirmMarketplaceEnable(items) {
+  const selection = items.map(({id, to, enableTarget}) => ({id, to, enableTarget}));
+  const names = items.map(({name, enableTarget}) =>
+    name + (enableTarget === 'device' ? ' (Marketplace device)' : ' (update entity)')).join(', ');
+  confirm('Enable ' + (items.length === 1 ? 'this Marketplace update?' : 'these Marketplace updates?'),
+    'Enable ' + names + ' in Home Assistant. Installation waits for an update run.',
+    'Confirm enable', () => action('enable-marketplace-updates', {selection, confirmed: true}, (results) => {
+      for (const result of results) if (result.status !== 'failed') selectedUpdates.delete(result.id);
+      return {error: results.some(({status}) => status === 'failed'),
+        message: results.map(({name, status, reason, error, restartRequired}) => name + ' · ' + ({
+          ready: 'Ready for next run',
+          loading: restartRequired ? 'Enabled. Home Assistant needs a restart to load the update entity.'
+            : 'Enabled in Home Assistant. Checking for the update entity…',
+          cleared: 'Enabled in Home Assistant. No pending update remains.',
+          held: reason,
+          failed: error,
+        }[status])).join(' • ')};
+    }));
+}
+
+function reviewButton(item) {
+  const opened = reviewedUpdate === item.id;
+  const review = button(opened ? 'Close' : 'Review', () => {
+    reviewedUpdate = opened ? null : item.id;
+    renderQueue();
+    const controls = [...document.querySelectorAll('[data-review-id]')];
+    controls.find((control) => control.dataset.reviewId === item.id && control.getClientRects().length)?.focus();
+  });
+  review.dataset.reviewId = item.id;
+  review.setAttribute('aria-expanded', String(opened));
+  review.setAttribute('aria-label', (opened ? 'Close review for ' : 'Review ') + item.name);
+  return review;
+}
+
+function reviewDetails(item) {
+  const detail = node('div', undefined, 'review-detail');
+  const description = node('p', item.detail || item.reason);
+  const actions = node('div', undefined, 'actions');
+  detail.append(node('h3', item.name), description, actions);
+  if (item.verifyingEnable) {
+    description.textContent = 'Home Assistant is loading the update entity. Update Center will check again shortly.';
+  } else if (item.enableTarget) {
+    const device = item.enableTarget === 'device';
+    description.textContent = device
+      ? 'Home Assistant disabled this Marketplace device. Enable it so its update entity can load.'
+      : 'The Marketplace update entity is disabled. Enable it to make this release eligible for the queue.';
+    const enable = button(device ? 'Enable Marketplace device' : 'Enable update entity',
+      () => confirmMarketplaceEnable([item]), 'primary');
+    enable.disabled = pending || Boolean(view.run);
+    actions.append(enable);
+    if (view.run) detail.append(node('p', 'Finish the current run to change which updates are eligible.'));
+  } else if (item.status === 'failed') {
+    const failure = view.history.find((entry) => entry.item.id === item.id && entry.outcome === 'failed');
+    const backup = failure?.step === 'backup-submitted';
+    const retry = button(backup ? 'Retry backup' : 'Retry update', () => confirm(
+      backup ? 'Retry the backup?' : 'Retry this update?',
+      backup ? 'The queue resumes. Installation proceeds after the new backup is verified.'
+        : 'The queue resumes and tries this update again.',
+      'Retry and resume', () => action('retry', {id: item.id}, 'Update run resumed.')), 'primary');
+    retry.disabled = pending || view.run?.phase !== 'paused';
+    actions.append(retry, button('Report issue', () => showPage('support')));
+  } else if (item.reason === 'Held after rollback') {
+    description.textContent = 'Update Center held this release after a revert. Release it to allow a future update run to install it.';
+    actions.append(button('Release hold', () => confirm('Release this update?',
+      'The next update run can install ' + item.name + ' ' + item.to + '.',
+      'Release hold', () => action('release', {id: item.id}, 'Update hold released.')), 'primary'));
+  } else if (item.skippedEntity) {
+    description.textContent = 'Home Assistant skipped this release. Clear the skip to let Update Center offer it again.';
+    const clear = button('Clear skip', () => confirm('Offer this release again?',
+      'Clear the Home Assistant skip for ' + item.name + ' ' + item.to + '.',
+      'Clear skip', () => action('clear-skipped-update', {id: item.id, to: item.to, confirmed: true},
+        'The skipped release was offered again.')), 'primary');
+    clear.disabled = Boolean(view.run);
+    actions.append(clear);
+  } else if (item.reason === 'Enable Marketplace automation') {
+    description.textContent = 'Update Center needs its installer automation in Home Assistant to run this Marketplace update.';
+    const enable = button('Enable Marketplace updates', configureMarketplace, 'primary');
+    enable.disabled = Boolean(view.run);
+    actions.append(enable);
+  } else if (['Excluded by you', 'Category paused'].includes(item.reason)) {
+    actions.append(button('Edit update rules', () => showPage('schedule'), 'secondary'));
+  } else if (['Update source unavailable', 'App source unavailable', 'Update entity missing in Home Assistant',
+    'Waiting for the Home Assistant update entity'].includes(item.reason)) {
+    actions.append(button('Retry check', () => action('scan', {}, 'Update sources checked.'), 'secondary'));
+  }
+  for (const control of actions.querySelectorAll('button')) control.disabled ||= pending;
+  return detail;
+}
+
 function buildRow(item, position, active) {
   const row = node('tr');
   const status = item.status === 'working' ? item.stage : item.status;
   row.classList.toggle('working', item.status === 'working');
   const statusCell = node('td');
-  const statusLabel = labels[status] || (item.reason ? [item.reason, 'amber'] : ['Ready', 'green']);
+  const statusLabel = labels[status] || (item.reason
+    ? [item.verifyingEnable ? 'Loading update entity' : item.reason, 'amber'] : ['Ready', 'green']);
   statusCell.append(badge(...statusLabel));
   if (item.detail) statusCell.append(node('p', item.detail, 'row-note'));
   const controls = node('td');
@@ -159,32 +256,90 @@ function buildRow(item, position, active) {
     skip.disabled = pending;
     controls.append(skip);
     if (item.status === 'failed') {
-      const retry = button('Retry', () => action('retry', {id: item.id}, 'Update queued again.'));
-      retry.disabled = pending;
-      controls.append(document.createTextNode(' '), retry);
-      controls.append(document.createTextNode(' '), button('Report', () => showPage('support')));
+      controls.append(document.createTextNode(' '), reviewButton(item));
     }
-  } else if (!active && view.held[item.id] === item.to) {
-    controls.append(button('Release', () => action('release', {id: item.id}, 'Update released.')));
+  } else if (!active && item.reason) {
+    controls.append(reviewButton(item));
   }
   row.append(node('td', position ? String(position).padStart(2, '0') : '—', 'order'),
     updateCell(item), versionCell(item.from, item.to), statusCell, controls);
   return row;
 }
 
+function attentionItems() {
+  const failed = new Map((view.run?.items || []).filter((item) => item.status === 'failed').map((item) => [item.id, item]));
+  return [...failed.values(), ...view.items.filter((item) => item.reason && !failed.has(item.id))];
+}
+
+function renderAttention(items) {
+  const rows = $('#attention-rows');
+  const enableable = items.filter((item) => item.enableTarget && !item.verifyingEnable);
+  const valid = new Set(enableable.map((item) => item.id));
+  for (const id of selectedUpdates) if (!valid.has(id)) selectedUpdates.delete(id);
+  rows.replaceChildren(...items.flatMap((item) => {
+    const row = node('div', undefined, 'attention-item');
+    const choice = node('span');
+    if (valid.has(item.id)) {
+      const input = node('input');
+      input.type = 'checkbox';
+      input.checked = selectedUpdates.has(item.id);
+      input.disabled = pending || Boolean(view.run);
+      input.setAttribute('aria-label', 'Select ' + item.name);
+      input.addEventListener('change', () => {
+        if (input.checked) selectedUpdates.add(item.id);
+        else selectedUpdates.delete(item.id);
+        renderSelection();
+      });
+      choice.append(input);
+    }
+    const description = node('div');
+    description.append(node('div', item.name, 'row-name'), node('div', view.categories[item.category], 'row-subtitle'));
+    const versions = node('span', item.from + ' → ' + item.to, 'versions');
+    const status = item.status === 'failed' ? badge('Failed', 'red')
+      : badge(item.verifyingEnable ? 'Loading update entity' : item.reason, 'amber');
+    row.append(choice, description, versions, status, reviewButton(item));
+    return reviewedUpdate === item.id ? [row, reviewDetails(item)] : [row];
+  }));
+  const empty = $('#attention-empty');
+  empty.hidden = items.length > 0;
+  empty.textContent = view.errors.length ? 'See the update source issues below.' : 'No updates need attention.';
+  $('#attention-summary').textContent = enableable.length && !view.run
+    ? 'Review an update or select several Marketplace updates to enable.'
+    : 'Review a held update or a failed step.';
+  $('#attention-batch').hidden = !enableable.length;
+  renderSelection();
+}
+
+function renderSelection() {
+  const review = $('#review-selected');
+  review.disabled = !selectedUpdates.size || pending || Boolean(view.run);
+  review.textContent = selectedUpdates.size ? 'Review selected (' + selectedUpdates.size + ')' : 'Review selected';
+}
+
+function showAttention(show) {
+  attentionOpen = show;
+  reviewedUpdate = null;
+  renderQueue();
+  $(show ? '#back-to-plan' : '#attention-metric').focus();
+}
+
 function renderQueue() {
   const {settings, run, items, errors, scanned} = view;
   const ready = items.filter((item) => !item.reason).length;
   const liveRemaining = run?.items.filter((item) => ['queued', 'working'].includes(item.status)).length;
-  const attention = items.length - ready + (run?.items.filter((item) => item.status === 'failed').length || 0);
+  const issues = attentionItems();
   $('#schedule-dot').className = 'dot ' + (settings.enabled ? 'green' : '');
   $('#schedule-state').textContent = settings.enabled ? 'Schedule enabled' : 'Schedule off';
   $('#schedule-summary').textContent = settings.enabled
     ? settings.days.map((day) => dayNames[day]).join(', ') + ' at ' + settings.time + ' · ' + (settings.timezone || view.timezone || 'UTC')
     : 'Start a run now or set an automatic maintenance schedule.';
+  const attention = metric(issues.length + errors.length, 'Needs attention', () => showAttention(!attentionOpen));
+  attention.id = 'attention-metric';
+  attention.setAttribute('aria-controls', 'attention-view');
+  attention.setAttribute('aria-expanded', String(attentionOpen));
   $('#metrics').replaceChildren(
     metric(liveRemaining ?? ready, run ? 'Remaining in this run' : 'Ready for next run'),
-    metric(attention, 'Updates held or need attention'),
+    attention,
     metric(settings.backup ? 'On' : 'Off', 'Pre-update backups'),
   );
   $('#start').disabled = pending || Boolean(run) || !ready || errors.some((error) => error.blocking);
@@ -198,7 +353,19 @@ function renderQueue() {
     : 'Installable updates are queued in priority order.';
   let position = 0;
   const displayed = run?.items || items;
-  $('#queue-rows').replaceChildren(...displayed.map((item) => buildRow(item, item.reason ? null : ++position, Boolean(run))));
+  $('#queue-rows').replaceChildren(...displayed.flatMap((item) => {
+    const row = buildRow(item, item.reason ? null : ++position, Boolean(run));
+    if (reviewedUpdate !== item.id || (!item.reason && item.status !== 'failed')) return [row];
+    const expanded = node('tr');
+    const cell = node('td', undefined, 'review-cell');
+    cell.colSpan = 5;
+    cell.append(reviewDetails(item));
+    expanded.append(cell);
+    return [row, expanded];
+  }));
+  $('#planned-order').hidden = attentionOpen;
+  $('#attention-view').hidden = !attentionOpen;
+  if (attentionOpen) renderAttention(issues);
   $('#queue-empty').hidden = displayed.length > 0;
   $('#queue-empty').textContent = scanned ? 'No updates found.' : 'Waiting for update sources.';
   $('#scan-time').textContent = scanned ? 'Last checked ' + formatTime(scanned) : 'Waiting for first scan';
@@ -212,11 +379,13 @@ function renderQueue() {
   }
   const errorsPanel = $('#source-errors');
   errorsPanel.hidden = errors.length === 0;
+  const retryCheck = button('Retry check', () => action('scan', {}, 'Update sources checked.'), 'secondary');
+  retryCheck.disabled = pending || Boolean(run);
   errorsPanel.replaceChildren(node('h2', 'Update source messages'), ...errors.map((error) => {
     const line = node('p');
     line.append(node('strong', error.source + ' · '), document.createTextNode(error.message));
     return line;
-  }));
+  }), retryCheck);
 }
 
 function renderPriority(included) {
@@ -516,9 +685,15 @@ $('#start').addEventListener('click', () => {
     'Start updates', () => action('start', {}, (queued) => queued ? queued + ' updates queued.' : 'No eligible updates remain.'));
 });
 $('#test-alert').addEventListener('click', () => action('test-alert', {}, 'Test notification queued.'));
-$('#configure-marketplace').addEventListener('click', () => {
+function configureMarketplace() {
   confirm('Enable Marketplace updates?', 'This adds the Update Center Marketplace installer automation in Home Assistant. Marketplace requires an administrator to accept its notice before the automation can install updates.',
     'Add installer', () => action('configure-marketplace', {}, 'Marketplace installer configured.'));
+}
+$('#configure-marketplace').addEventListener('click', configureMarketplace);
+$('#back-to-plan').addEventListener('click', () => showAttention(false));
+$('#review-selected').addEventListener('click', () => {
+  const selection = attentionItems().filter((item) => item.enableTarget && !item.verifyingEnable && selectedUpdates.has(item.id));
+  if (selection.length) confirmMarketplaceEnable(selection);
 });
 $('#settings').addEventListener('input', (event) => {
   if (!view) return;

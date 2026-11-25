@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- Add a Review action on held and failed updates and a Needs attention view.
+- Enable selected Marketplace devices or update entities after confirmation. Recheck Home Assistant before marking an update ready.
+- Let users clear Home Assistant skips, release rollback holds, and retry failed checks or run steps from Review.
+
 ## 0.1.3
 
 - Use the Home Assistant Cloud display name for the backup destination and omit account identifiers from unavailable destinations.

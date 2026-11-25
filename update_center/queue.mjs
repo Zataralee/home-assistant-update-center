@@ -120,6 +120,7 @@ function writeJournal(path, state) {
 
 const at = () => new Date().toISOString();
 const jobError = (error) => error instanceof Error ? error.message : String(error);
+const waitingForEntity = 'Waiting for the Home Assistant update entity';
 
 export class UpdateQueue {
   constructor(adapter, path, {timeout = 30 * 60_000} = {}) {
@@ -130,6 +131,7 @@ export class UpdateQueue {
     this.inventory = {items: [], timezone: '', scanned: null, errors: []};
     this.locked = false;
     this.lastScanTime = 0;
+    this.marketplaceLoading = new Map();
   }
 
   save() {
@@ -139,7 +141,9 @@ export class UpdateQueue {
   view() {
     return {
       ...this.state, ...this.inventory, demo: Boolean(this.adapter.demo),
-      items: orderUpdates(this.inventory.items, this.state.settings, this.state.held),
+      items: orderUpdates(this.inventory.items, this.state.settings, this.state.held).map((item) =>
+        this.marketplaceLoading.has(item.id) && (item.enableTarget || item.reason === waitingForEntity)
+          ? {...item, verifyingEnable: true} : item),
     };
   }
 
@@ -158,6 +162,74 @@ export class UpdateQueue {
     const data = await this.adapter.list();
     this.inventory = {...data, scanned: at(), errors: [...refreshErrors, ...data.errors]};
     this.lastScanTime = Date.now();
+    if (!data.errors.some((error) => error.blocking || error.source === 'Marketplace')) {
+      for (const [id, until] of this.marketplaceLoading) {
+        if (until <= this.lastScanTime || !data.items.some((item) =>
+          item.id === id && (item.enableTarget || item.reason === waitingForEntity))) {
+          this.marketplaceLoading.delete(id);
+        }
+      }
+    }
+  }
+
+  async enableMarketplaceUpdates(selection) {
+    if (this.state.run) throw new Conflict('Finish the current run before enabling Marketplace updates.');
+    if (!Array.isArray(selection) || !selection.length || selection.length > 100
+      || selection.some((item) => !item || typeof item.id !== 'string' || typeof item.to !== 'string'
+        || !['device', 'user'].includes(item.enableTarget) || item.id.length > 200)
+      || new Set(selection.map((item) => item.id)).size !== selection.length) {
+      throw new Conflict('Choose up to 100 distinct Marketplace updates to enable.');
+    }
+    await this.scan();
+    if (this.inventory.errors.some((error) => error.blocking || error.source === 'Marketplace')) {
+      throw new Conflict('Home Assistant discovery is incomplete. Check the update sources and try again.');
+    }
+    const current = new Map(this.inventory.items.map((item) => [item.id, item]));
+    const items = selection.map((choice) => {
+      const item = current.get(choice.id);
+      if (item?.category !== 'marketplace' || item.to !== choice.to || item.enableTarget !== choice.enableTarget
+        || this.marketplaceLoading.has(choice.id)) {
+        throw new Conflict('The Marketplace selection changed. Review the latest update list and try again.');
+      }
+      return item;
+    });
+    const results = [];
+    for (const item of items) {
+      const {id, name} = item;
+      try {
+        const result = await this.adapter.enableMarketplaceUpdate(item);
+        this.marketplaceLoading.set(id, Date.now() + 45_000);
+        results.push({id, name, ...(result?.require_restart && {restartRequired: true})});
+      } catch (error) {
+        results.push({id, name, error: jobError(error)});
+      }
+    }
+    await this.scan();
+    const updated = new Map(this.view().items.map((item) => [item.id, item]));
+    return results.map((result) => {
+      const item = updated.get(result.id);
+      if (result.error && (!item || item.enableTarget)) return {...result, status: 'failed'};
+      if (item?.verifyingEnable) return {...result, status: 'loading'};
+      if (item?.reason) return {...result, status: 'held', reason: item.reason};
+      if (!item) {
+        return {...result, status: this.inventory.errors.length || result.error ? 'loading' : 'cleared'};
+      }
+      return {...result, status: 'ready'};
+    });
+  }
+
+  async clearSkippedUpdate(id, to) {
+    if (this.state.run) throw new Conflict('Finish the current run before clearing a skipped update.');
+    await this.scan();
+    if (this.inventory.errors.some((error) => error.blocking)) {
+      throw new Conflict('Home Assistant discovery is incomplete. Check the update sources and try again.');
+    }
+    const item = this.inventory.items.find((item) => item.id === id);
+    if (!item?.skippedEntity || item.to !== to) {
+      throw new Conflict('The skipped release changed. Review the latest update list and try again.');
+    }
+    await this.adapter.clearSkippedUpdate(item);
+    await this.scan();
   }
 
   settings(input) {
@@ -488,7 +560,9 @@ export class UpdateQueue {
     await this.exclusive(async () => {
       if (this.state.run) await this.advance();
       else {
-        if (Date.now() - this.lastScanTime > 3 * 60_000) await this.scan();
+        const now = Date.now();
+        for (const [id, until] of this.marketplaceLoading) if (until <= now) this.marketplaceLoading.delete(id);
+        if (now - this.lastScanTime > (this.marketplaceLoading.size ? 4000 : 3 * 60_000)) await this.scan();
         const {settings, lastSlot} = this.state;
         const slot = settings.enabled && scheduleSlot(new Date(), settings, this.inventory.timezone);
         if (slot && slot !== lastSlot) {

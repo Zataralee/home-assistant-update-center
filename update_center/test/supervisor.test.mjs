@@ -75,7 +75,7 @@ test('Marketplace catalog updates stay visible when their update entities cannot
       const entries = await ws(type, options);
       return [
         entries[0], {...entries[1], unique_id: '1'},
-        {entity_id: 'update.disabled_card', platform: 'marketplace', unique_id: '2', disabled_by: 'device'},
+        {entity_id: 'update.disabled_card', platform: 'marketplace', unique_id: '2', disabled_by: 'device', device_id: 'parent'},
         {entity_id: 'update.skipped_card', platform: 'marketplace', unique_id: '4'},
       ];
     }
@@ -90,9 +90,51 @@ test('Marketplace catalog updates stay visible when their update entities cannot
   assert.deepEqual(inventory.items.filter((item) => item.category === 'marketplace')
     .map(({id, from, to, reason}) => [id, from, to, reason]), [
     ['update.card', '1', '2', ''],
-    ['update.disabled_card', '1', '2', 'Update entity disabled in Home Assistant'],
-    ['marketplace:3', '1', '2', 'Update entity missing in Home Assistant'],
     ['update.skipped_card', '1', '2', 'Skipped in Home Assistant'],
+    ['update.disabled_card', '1', '2', 'Marketplace device disabled'],
+    ['marketplace:3', '1', '2', 'Update entity missing in Home Assistant'],
+  ]);
+  assert.equal(inventory.items.find(({id}) => id === 'update.disabled_card').enableTarget, 'device');
+  assert.equal(inventory.items.find(({id}) => id === 'update.skipped_card').skippedEntity, 'update.skipped_card');
+});
+
+test('enabling a Marketplace device checks its ownership, and entity enable touches only the update entity', async () => {
+  const adapter = fixture();
+  const entry = {platform: 'marketplace', unique_id: '1', disabled_by: 'device', device_id: 'device1'};
+  const device = {id: 'device1', disabled_by: 'user', identifiers: [['marketplace', '1']], connections: []};
+  const changes = [];
+  adapter.ws = async (type, {params} = {}) => {
+    if (type === 'config/entity_registry/get') return entry;
+    if (type === 'config/device_registry/list') return [device];
+    changes.push([type, params]);
+  };
+  const item = {id: 'update.card', marketplaceId: '1', enableTarget: 'device'};
+  await adapter.enableMarketplaceUpdate(item);
+  device.identifiers.push(['other', 'hardware']);
+  await assert.rejects(adapter.enableMarketplaceUpdate(item), /not a user-disabled Marketplace device/);
+  entry.disabled_by = 'user';
+  await assert.rejects(adapter.enableMarketplaceUpdate(item), /Review it again/);
+  await adapter.enableMarketplaceUpdate({...item, enableTarget: 'user'});
+  assert.deepEqual(changes, [
+    ['config/device_registry/update', {device_id: 'device1', disabled_by: null}],
+    ['config/entity_registry/update', {entity_id: 'update.card', disabled_by: null}],
+  ]);
+});
+
+test('clear skip uses Home Assistant only for the confirmed release', async () => {
+  const adapter = fixture();
+  const calls = [];
+  adapter.core = async (path, data) => {
+    calls.push([path, data]);
+    return {attributes: {skipped_version: '2'}};
+  };
+  const item = {skippedEntity: 'update.card', to: '2'};
+  await adapter.clearSkippedUpdate(item);
+  await assert.rejects(adapter.clearSkippedUpdate({...item, to: '3'}), /skipped release changed/);
+  assert.deepEqual(calls, [
+    ['states/update.card', undefined],
+    ['services/update/clear_skipped', {entity_id: 'update.card'}],
+    ['states/update.card', undefined],
   ]);
 });
 

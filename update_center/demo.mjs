@@ -4,8 +4,9 @@ const sample = [
   ['app:core_mosquitto', 'Mosquitto broker', 'app', '6.5.1', '6.5.2'],
   ['app:core_esphome', 'ESPHome Device Builder', 'app', '2026.11.0', '2026.11.1'],
   ['core:core', 'Home Assistant Core', 'core', '2026.11.2', '2026.11.3'],
-  ['update.card_mod', 'card-mod', 'marketplace', '4.2.0', '4.2.1'],
-  ['update.spook', 'Spook', 'marketplace', '4.3.0', '4.4.0'],
+  ['update.card_mod', 'card-mod', 'marketplace', '4.2.0', '4.2.1', 'Marketplace device disabled', 'device'],
+  ['update.spook', 'Spook', 'marketplace', '4.3.0', '4.4.0', 'Marketplace device disabled', 'device'],
+  ['update.mini_graph_card', 'Mini Graph Card', 'marketplace', '0.13.0', '0.13.1', 'Marketplace device disabled', 'device'],
   ['update.kitchen_led', 'Kitchen LED controller', 'firmware', '0.15.1', '0.15.2'],
   ['os:os', 'Home Assistant OS', 'os', '18.2', '18.3'],
   ['update.hue_motion', 'Hue motion sensor', 'firmware', '2.1.0', '2.2.0', 'Install through the manufacturer'],
@@ -14,8 +15,8 @@ const sample = [
 export class DemoAdapter {
   demo = true;
   backups = new Map();
-  items = new Map(sample.map(([id, name, category, from, to, reason]) => [id, {
-    id, name, category, from, to, reason, key: id.split(':').at(-1),
+  items = new Map(sample.map(([id, name, category, from, to, reason, enableTarget]) => [id, {
+    id, name, category, from, to, reason, enableTarget, key: id.split(':').at(-1),
     version: from, pinnable: category === 'marketplace', restart: false, bootSlot: 'A',
   }]));
 
@@ -26,6 +27,11 @@ export class DemoAdapter {
 
   async refresh() { return []; }
   async configureMarketplace() {}
+  async enableMarketplaceUpdate(item) {
+    const entry = this.items.get(item.id);
+    entry.reason = '';
+    delete entry.enableTarget;
+  }
   async busy() { return false; }
   async jobDone() { return true; }
 

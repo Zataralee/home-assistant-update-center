@@ -76,6 +76,14 @@ const actions = {
     await adapter.configureMarketplace();
     await queue.scan();
   },
+  'enable-marketplace-updates': ({selection, confirmed}) => {
+    if (confirmed !== true) throw new Conflict('Confirm which Marketplace updates to enable.');
+    return queue.enableMarketplaceUpdates(selection);
+  },
+  'clear-skipped-update': ({id, to, confirmed}) => {
+    if (confirmed !== true) throw new Conflict('Confirm that the skipped release should be offered again.');
+    return queue.clearSkippedUpdate(id, to);
+  },
   rollback: ({id, confirmed}) => {
     if (confirmed !== true) throw new Conflict('Confirm the revert before continuing.');
     return queue.rollback(id);

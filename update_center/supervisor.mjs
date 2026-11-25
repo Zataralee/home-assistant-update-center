@@ -146,6 +146,35 @@ export class SupervisorAdapter {
     }
   }
 
+  async enableMarketplaceUpdate(item) {
+    const entry = await this.ws('config/entity_registry/get', {params: {entity_id: item.id}});
+    if (!item.id.startsWith('update.') || entry.platform !== 'marketplace'
+      || String(entry.unique_id) !== item.marketplaceId || entry.disabled_by !== item.enableTarget) {
+      throw new Error('Home Assistant changed this update entry. Review it again.');
+    }
+    if (entry.disabled_by === 'user') {
+      return this.ws('config/entity_registry/update', {params: {entity_id: item.id, disabled_by: null}});
+    }
+    if (entry.disabled_by !== 'device' || !entry.device_id) {
+      throw new Error('Home Assistant does not allow this update entity to be enabled here.');
+    }
+    const devices = await this.ws('config/device_registry/list');
+    const device = devices.find(({id}) => id === entry.device_id);
+    if (device?.disabled_by !== 'user' || device.connections?.length || device.identifiers?.length !== 1
+      || device.identifiers[0][0] !== 'marketplace' || String(device.identifiers[0][1]) !== item.marketplaceId) {
+      throw new Error('This is not a user-disabled Marketplace device that Update Center can enable.');
+    }
+    return this.ws('config/device_registry/update', {params: {device_id: device.id, disabled_by: null}});
+  }
+
+  async clearSkippedUpdate(item) {
+    const state = await this.core('states/' + enc(item.skippedEntity));
+    if (state.attributes.skipped_version !== item.to) {
+      throw new Error('The skipped release changed in Home Assistant. Check for updates and review it again.');
+    }
+    await this.core('services/update/clear_skipped', {entity_id: item.skippedEntity});
+  }
+
   async settingsOptions() {
     const [mounts, agents, actions, states] = await Promise.allSettled([
       this.request('/mounts', undefined, {timeout: 8000}),
@@ -220,14 +249,16 @@ export class SupervisorAdapter {
     const entries = new Map(registry.map((entry) => [entry.entity_id, entry]));
     const skipped = new Map((sources.Entities || []).filter((entity) =>
       entries.get(entity.entity_id)?.platform === 'hassio' && entity.attributes.skipped_version)
-      .map((entity) => [entity.attributes.title, entity.attributes.skipped_version]));
+      .map((entity) => [entity.attributes.title, entity]));
     const items = [];
     for (const [category, source] of Object.entries({supervisor: 'Supervisor', core: 'Core', os: 'OS'})) {
       const data = sources[source];
       if (!data || !(data.update_available || data.version_pending)) continue;
+      const skippedUpdate = skipped.get(types[category]);
       const reason = category === 'supervisor' && data.auto_update ? 'Managed by Supervisor'
-        : skipped.get(types[category]) === data.version_latest ? 'Skipped in Home Assistant' : '';
-      items.push(this.systemItem(category, category, types[category], data, reason));
+        : skippedUpdate && skippedUpdate.attributes.skipped_version === (data.version_pending || data.version_latest)
+          ? 'Skipped in Home Assistant' : '';
+      items.push(this.systemItem(category, category, types[category], data, reason, skippedUpdate?.entity_id));
     }
     for (const [key, label] of Object.entries(plugins)) {
       const data = sources[label];
@@ -238,27 +269,35 @@ export class SupervisorAdapter {
     }
     for (const app of sources.Apps?.addons || []) {
       if (!app.update_available) continue;
+      const skippedUpdate = skipped.get(app.name);
       const reason = app.slug.endsWith('_update_center') ? 'Update this app from the Apps page'
         : app.detached || app.available === false ? 'App source unavailable'
-        : skipped.get(app.name) === app.version_latest ? 'Skipped in Home Assistant' : '';
-      items.push(this.systemItem('app', app.slug, app.name, app, reason));
+        : skippedUpdate && skippedUpdate.attributes.skipped_version === app.version_latest ? 'Skipped in Home Assistant' : '';
+      items.push(this.systemItem('app', app.slug, app.name, app, reason, skippedUpdate?.entity_id));
     }
     for (const entity of sources.Entities || []) {
-      if (!entity.entity_id.startsWith('update.') || !['on', 'unavailable'].includes(entity.state)) continue;
-      const platform = entries.get(entity.entity_id)?.platform;
-      if (platform === 'hassio' || (!sources.Registry && entity.entity_id.startsWith('update.home_assistant_'))) continue;
+      if (!entity.entity_id.startsWith('update.')) continue;
       const attrs = entity.attributes;
+      const skippedUpdate = entity.state === 'off' && attrs.skipped_version && attrs.skipped_version === attrs.latest_version
+        && attrs.installed_version !== attrs.latest_version;
+      if (!skippedUpdate && !['on', 'unavailable'].includes(entity.state)) continue;
+      const entry = entries.get(entity.entity_id);
+      const platform = entry?.platform;
+      if (platform === 'marketplace' && entry.disabled_by) continue;
+      if (platform === 'hassio' || (!sources.Registry && entity.entity_id.startsWith('update.home_assistant_'))) continue;
       if (entity.state === 'unavailable' && (!usable(attrs.latest_version) || attrs.installed_version === attrs.latest_version)) continue;
       const category = attrs.device_class === 'firmware' ? 'firmware'
         : ['marketplace', 'hacs'].includes(platform) ? 'marketplace' : 'integration';
       const supported = installable(attrs) && usable(attrs.latest_version) && usable(attrs.installed_version);
       const reason = entity.state === 'unavailable' ? 'Update source unavailable'
+        : skippedUpdate ? 'Skipped in Home Assistant'
         : !supported ? 'Install through the device or integration'
         : platform === 'marketplace' && !sources['Marketplace automation'] ? 'Enable Marketplace automation'
         : attrs.auto_update ? 'Managed by the device or integration' : '';
       items.push({id: entity.entity_id, key: entity.entity_id, name: attrs.title || attrs.friendly_name || entity.entity_id,
         category, from: attrs.installed_version || 'Unknown', to: attrs.latest_version || 'Unknown',
-        pinnable: pinnable(attrs), reason, nativeMarketplace: platform === 'marketplace'});
+        pinnable: pinnable(attrs), reason, nativeMarketplace: platform === 'marketplace',
+        ...(skippedUpdate && {skippedEntity: entity.entity_id})});
     }
     if (sources.Marketplace?.length) {
       const listed = new Set(items.map((item) => item.id));
@@ -273,21 +312,27 @@ export class SupervisorAdapter {
         const id = entry?.entity_id || `marketplace:${repository.id}`;
         if (listed.has(id)) continue;
         const state = states.get(id);
-        const reason = entry?.disabled_by ? 'Update entity disabled in Home Assistant'
-          : !state ? 'Update entity missing in Home Assistant'
-          : state.attributes.skipped_version === to ? 'Skipped in Home Assistant'
-          : state.state === 'unavailable' ? 'Update source unavailable'
+        const enableTarget = entry?.disabled_by === 'device' && entry.device_id ? 'device'
+          : entry?.disabled_by === 'user' ? 'user' : undefined;
+        const reason = enableTarget === 'device' ? 'Marketplace device disabled'
+          : entry?.disabled_by ? 'Update entity disabled in Home Assistant'
+          : !entry ? 'Update entity missing in Home Assistant'
+          : state?.attributes.skipped_version === to ? 'Skipped in Home Assistant'
+          : state?.state === 'unavailable' && usable(state.attributes.latest_version) ? 'Update source unavailable'
           : 'Waiting for the Home Assistant update entity';
-        items.push({id, key: id, name: repository.name, category: 'marketplace', from, to, reason});
+        items.push({id, key: id, name: repository.name, category: 'marketplace', from, to, reason,
+          ...(reason === 'Skipped in Home Assistant' && {skippedEntity: id}),
+          ...(enableTarget && {enableTarget, marketplaceId: String(repository.id)})});
       }
     }
     return {items, errors, marketplaceReady: Boolean(sources['Marketplace automation']),
       timezone: sources.Supervisor?.timezone || 'UTC'};
   }
 
-  systemItem(category, key, name, data, reason) {
+  systemItem(category, key, name, data, reason, skippedEntity) {
     return {id: `${category}:${key}`, key, name, category, from: data.version || 'Unknown',
-      to: data.version_pending || data.version_latest || 'Unknown', reason};
+      to: data.version_pending || data.version_latest || 'Unknown', reason,
+      ...(reason === 'Skipped in Home Assistant' && {skippedEntity})};
   }
 
   async busy() {
