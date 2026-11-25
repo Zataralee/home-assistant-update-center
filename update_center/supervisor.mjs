@@ -30,10 +30,11 @@ const pinnable = (attributes) => Boolean(Number(attributes.supported_features) &
 const inProgress = (attributes) => attributes.in_progress === true || typeof attributes.in_progress === 'number';
 
 export class EndpointError extends Error {
-  constructor(message, {transient = false, status = 0} = {}) {
+  constructor(message, {transient = false, status = 0, code} = {}) {
     super(message);
     this.transient = transient;
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -100,7 +101,9 @@ export class SupervisorAdapter {
         if (msg.type === 'auth_ok') socket.send(JSON.stringify({id: 1, type, ...params}));
         if (msg.type === 'auth_invalid') end(new EndpointError('Home Assistant WebSocket rejected the app token.'));
         if (msg.id !== 1) return;
-        if (msg.success === false) end(new EndpointError(msg.error?.message || 'WebSocket command failed.'));
+        if (msg.success === false) {
+          end(new EndpointError(msg.error?.message || 'WebSocket command failed.', {code: msg.error?.code}));
+        }
         if (!event && msg.type === 'result' && msg.success) end(null, msg.result);
         if (event && msg.type === 'result' && msg.success && onSubscribe) onSubscribe().catch(end);
         if (event && msg.type === 'event' && select(msg.event)) end(null, msg.event);
@@ -134,6 +137,15 @@ export class SupervisorAdapter {
     }
   }
 
+  async marketplaceRepositories() {
+    try {
+      return await this.ws('marketplace/repositories/list');
+    } catch (error) {
+      if (['unknown_command', 'not_loaded'].includes(error.code)) return [];
+      throw error;
+    }
+  }
+
   async configureMarketplace() {
     let existing = null;
     try { existing = await this.core(bridgePath); }
@@ -153,6 +165,7 @@ export class SupervisorAdapter {
       Apps: this.request('/addons'),
       Entities: this.core('states'),
       Registry: this.ws('config/entity_registry/list'),
+      Marketplace: this.marketplaceRepositories(),
       'Marketplace automation': this.marketplaceBridge(),
       ...Object.fromEntries(Object.entries(plugins).map(([key, label]) => [label, this.request(`/${key}/info`)])),
     };
@@ -165,9 +178,10 @@ export class SupervisorAdapter {
           blocking: ['Supervisor', 'Core', 'Entities', 'Registry'].includes(key)});
       }
     }));
-    const entries = new Map((sources.Registry || []).map((entry) => [entry.entity_id, entry.platform]));
+    const registry = sources.Registry || [];
+    const entries = new Map(registry.map((entry) => [entry.entity_id, entry]));
     const skipped = new Map((sources.Entities || []).filter((entity) =>
-      entries.get(entity.entity_id) === 'hassio' && entity.attributes.skipped_version)
+      entries.get(entity.entity_id)?.platform === 'hassio' && entity.attributes.skipped_version)
       .map((entity) => [entity.attributes.title, entity.attributes.skipped_version]));
     const items = [];
     for (const [category, source] of Object.entries({supervisor: 'Supervisor', core: 'Core', os: 'OS'})) {
@@ -193,7 +207,7 @@ export class SupervisorAdapter {
     }
     for (const entity of sources.Entities || []) {
       if (!entity.entity_id.startsWith('update.') || !['on', 'unavailable'].includes(entity.state)) continue;
-      const platform = entries.get(entity.entity_id);
+      const platform = entries.get(entity.entity_id)?.platform;
       if (platform === 'hassio' || (!sources.Registry && entity.entity_id.startsWith('update.home_assistant_'))) continue;
       const attrs = entity.attributes;
       if (entity.state === 'unavailable' && (!usable(attrs.latest_version) || attrs.installed_version === attrs.latest_version)) continue;
@@ -207,6 +221,27 @@ export class SupervisorAdapter {
       items.push({id: entity.entity_id, key: entity.entity_id, name: attrs.title || attrs.friendly_name || entity.entity_id,
         category, from: attrs.installed_version || 'Unknown', to: attrs.latest_version || 'Unknown',
         pinnable: pinnable(attrs), reason, nativeMarketplace: platform === 'marketplace'});
+    }
+    if (sources.Marketplace?.length) {
+      const listed = new Set(items.map((item) => item.id));
+      const states = new Map((sources.Entities || []).map((entity) => [entity.entity_id, entity]));
+      const marketplaceEntries = new Map(registry.filter((entry) =>
+        entry.platform === 'marketplace' && entry.entity_id.startsWith('update.'))
+        .map((entry) => [String(entry.unique_id), entry]));
+      for (const repository of sources.Marketplace) {
+        const {installed_version: from, available_version: to} = repository;
+        if (!repository.installed || !repository.pending_upgrade || !usable(from) || !usable(to) || from === to) continue;
+        const entry = marketplaceEntries.get(String(repository.id));
+        const id = entry?.entity_id || `marketplace:${repository.id}`;
+        if (listed.has(id)) continue;
+        const state = states.get(id);
+        const reason = entry?.disabled_by ? 'Update entity disabled in Home Assistant'
+          : !state ? 'Update entity missing in Home Assistant'
+          : state.attributes.skipped_version === to ? 'Skipped in Home Assistant'
+          : state.state === 'unavailable' ? 'Update source unavailable'
+          : 'Waiting for the Home Assistant update entity';
+        items.push({id, key: id, name: repository.name, category: 'marketplace', from, to, reason});
+      }
     }
     return {items, errors, marketplaceReady: Boolean(sources['Marketplace automation']),
       timezone: sources.Supervisor?.timezone || 'UTC'};

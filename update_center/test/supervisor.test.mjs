@@ -57,6 +57,65 @@ test('discovery merges Supervisor and Core without duplicates and exposes manual
   assert.equal(adapter.calls.at(-1)[1].triggers[0].event_type, 'update_center_marketplace_install');
 });
 
+test('Marketplace catalog updates stay visible when their update entities cannot run', async () => {
+  const adapter = fixture();
+  const request = adapter.request;
+  adapter.request = async (path, ...args) => {
+    const result = await request(path, ...args);
+    if (path !== '/core/api/states') return result;
+    return [...result, {entity_id: 'update.skipped_card', state: 'off',
+      attributes: {installed_version: '1', latest_version: '2', skipped_version: '2'}}];
+  };
+  const ws = adapter.ws;
+  const repo = (id, name, extra) => ({
+    id, name, installed: true, pending_upgrade: true, installed_version: '1', available_version: '2', ...extra,
+  });
+  adapter.ws = async (type, options) => {
+    if (type === 'config/entity_registry/list') {
+      const entries = await ws(type, options);
+      return [
+        entries[0], {...entries[1], unique_id: '1'},
+        {entity_id: 'update.disabled_card', platform: 'marketplace', unique_id: '2', disabled_by: 'device'},
+        {entity_id: 'update.skipped_card', platform: 'marketplace', unique_id: '4'},
+      ];
+    }
+    if (type === 'marketplace/repositories/list') return [
+      repo('1', 'Card'), repo('2', 'Disabled Card'), repo('3', 'Missing Card'), repo('4', 'Skipped Card'),
+      repo('5', 'Not installed', {installed: false}), repo('6', 'Up to date', {pending_upgrade: false}),
+    ];
+    return ws(type, options);
+  };
+  const inventory = await adapter.list();
+  assert.deepEqual(inventory.errors, []);
+  assert.deepEqual(inventory.items.filter((item) => item.category === 'marketplace')
+    .map(({id, from, to, reason}) => [id, from, to, reason]), [
+    ['update.card', '1', '2', ''],
+    ['update.disabled_card', '1', '2', 'Update entity disabled in Home Assistant'],
+    ['marketplace:3', '1', '2', 'Update entity missing in Home Assistant'],
+    ['update.skipped_card', '1', '2', 'Skipped in Home Assistant'],
+  ]);
+});
+
+test('discovery keeps using update entities when the Marketplace catalog is unavailable', async () => {
+  const adapter = fixture();
+  const ws = adapter.ws;
+  let catalogError = 'unknown_command';
+  adapter.ws = async (type, options) => {
+    if (type === 'marketplace/repositories/list') throw new EndpointError('Catalog unavailable', {code: catalogError});
+    return ws(type, options);
+  };
+  for (const code of ['unknown_command', 'not_loaded']) {
+    catalogError = code;
+    const inventory = await adapter.list();
+    assert.deepEqual(inventory.errors, []);
+    assert.equal(inventory.items.find((item) => item.key === 'update.card').reason, '');
+  }
+  catalogError = 'unauthorized';
+  const inventory = await adapter.list();
+  assert.deepEqual(inventory.errors, [{source: 'Marketplace', message: 'Catalog unavailable', blocking: false}]);
+  assert.equal(inventory.items.find((item) => item.key === 'update.card').reason, '');
+});
+
 test('native Marketplace calls the automation and observes 2026.11 restart repairs', async () => {
   const adapter = fixture();
   const item = (await adapter.list()).items.find((item) => item.key === 'update.card');
