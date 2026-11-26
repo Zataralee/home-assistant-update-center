@@ -22,6 +22,7 @@ export const defaults = {
   excluded: [],
   backup: true,
   backupLocation: '',
+  restartAfterEach: true,
   notifyAction: '',
   notifyTarget: '',
   shareDiagnostics: false,
@@ -36,6 +37,7 @@ function validateSettings(settings) {
   }
   const result = Object.fromEntries(Object.keys(defaults).map((key) => [key, settings[key] ?? defaults[key]]));
   if (typeof result.enabled !== 'boolean' || typeof result.backup !== 'boolean'
+    || typeof result.restartAfterEach !== 'boolean'
     || typeof result.shareDiagnostics !== 'boolean'
     || !Array.isArray(result.days) || !result.days.length
     || result.days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
@@ -122,6 +124,7 @@ const at = () => new Date().toISOString();
 const jobError = (error) => error instanceof Error ? error.message : String(error);
 const checkingMarketplaceUpdate = 'Checking Marketplace update';
 const enableInProgress = (review) => ['enabling', 'loading'].includes(review.status);
+const restartAfterInstall = (run, item) => run.restartAfterEach === true && !['core', 'os'].includes(item.category);
 
 export class UpdateQueue {
   constructor(adapter, path, {timeout = 30 * 60_000} = {}) {
@@ -286,7 +289,7 @@ export class UpdateQueue {
     if (slot) this.state.lastSlot = slot;
     if (items.length) {
       this.state.run = {id: randomUUID(), source, started: at(), phase: 'running',
-        backup: settings.backup, location: settings.backupLocation, items};
+        backup: settings.backup, location: settings.backupLocation, restartAfterEach: settings.restartAfterEach, items};
     }
     this.save();
     if (this.inventory.errors.length) {
@@ -329,6 +332,18 @@ export class UpdateQueue {
     }
     if (await this.adapter.busy()) throw new Conflict('Wait for the active Supervisor job to finish.');
     const current = await this.adapter.observe(item);
+    const lastFailure = this.state.history.find((entry) => entry.outcome === 'failed' && entry.item.id === id
+      && entry.item.to === item.to && entry.operation === (run.operation || 'install'));
+    if (lastFailure?.step?.startsWith('reboot-') && !current.inProgress
+      && (current.version === item.to || (item.category === 'os' && current.pending === item.to))) {
+      const alreadyRestarted = item.restartAcknowledged || (item.category !== 'os' && item.restartRequestedAt
+        && await this.adapter.coreRestartFinished(item.restartRequestedAt));
+      item.detail = '';
+      item.restartAcknowledged = Boolean(alreadyRestarted);
+      run.phase = 'running';
+      this.setStage(item, alreadyRestarted ? 'reboot-submitted' : 'reboot-ready');
+      return;
+    }
     if (current.inProgress || current.version !== item.from
       || (run.operation !== 'rollback' && current.latest !== item.to && current.pending !== item.to)) {
       throw new Conflict('The target is busy or its version changed. Check its state before continuing.');
@@ -431,6 +446,7 @@ export class UpdateQueue {
     item.status = 'working';
     item.stage = stage;
     item.deadline = Date.now() + this.timeout;
+    delete item.progress;
     this.save();
   }
 
@@ -474,7 +490,7 @@ export class UpdateQueue {
   }
 
   async confirmBackup(item) {
-    if (item.job && !(await this.adapter.jobDone(item.job))) return;
+    if (item.job && !(await this.adapter.jobDone(item.job, (progress) => this.setProgress(item, progress)))) return;
     const backup = await this.adapter.findBackup(item.backupSlug, item.backupName, item.backupLocation);
     if (!backup) return;
     await this.adapter.verifyBackup(item, backup);
@@ -505,19 +521,30 @@ export class UpdateQueue {
   }
 
   async confirmInstall(run, item) {
-    if (item.job && !(await this.adapter.jobDone(item.job))) return;
+    if (item.job && !(await this.adapter.jobDone(item.job, (progress) => this.setProgress(item, progress)))) return;
     const current = await this.adapter.observe(item);
-    if (current.inProgress) return;
+    if (current.inProgress) {
+      this.setProgress(item, current.progress);
+      return;
+    }
     if (item.category === 'os' && current.pending === item.to) {
       this.setStage(item, 'reboot-ready');
       return;
     }
     if (current.version !== item.to || !current.ready || current.pending) return;
-    if (current.restart) {
+    if (current.restart || restartAfterInstall(run, item)) {
       this.setStage(item, 'reboot-ready');
       return;
     }
     this.finish(run, item, 'done');
+  }
+
+  setProgress(item, progress) {
+    if (typeof progress !== 'number' || !Number.isFinite(progress)) return;
+    const percent = Math.max(0, Math.min(100, Math.round(progress)));
+    if (item.progress === percent) return;
+    item.progress = percent;
+    this.save();
   }
 
   async step(run, item) {
@@ -536,18 +563,32 @@ export class UpdateQueue {
     if (item.stage === 'reboot-ready') {
       if (await this.adapter.busy()) return;
       const current = await this.adapter.observe(item);
-      const stillNeeded = item.category === 'os' ? current.pending === item.to : current.restart;
+      const stillNeeded = item.category === 'os' ? current.pending === item.to
+        : current.restart || restartAfterInstall(run, item);
       if (stillNeeded) {
+        if (!current.ready && item.category !== 'os') return;
+        item.restartRequestedAt = Date.now();
+        item.restartAcknowledged = false;
         this.setStage(item, 'reboot-submitted');
         await this.adapter.restart(item);
+        item.restartAcknowledged = true;
+        this.save();
         return;
       }
       return this.confirmInstall(run, item);
     }
     if (item.stage === 'reboot-submitted') {
+      if (item.category !== 'os') {
+        if (item.restartRequestedAt && !item.restartAcknowledged) {
+          if (!(await this.adapter.coreRestartFinished(item.restartRequestedAt))) return;
+          item.restartAcknowledged = true;
+          this.save();
+        }
+        if (!(await this.adapter.coreReady())) return;
+      }
       const current = await this.adapter.observe(item);
       if (current.ready && current.version === item.to && !current.pending && !current.restart) {
-        this.finish(run, item, 'done');
+        this.finish(run, item, 'done', item.category === 'os' ? 'Host restart verified.' : 'Home Assistant restart verified.');
       }
     }
   }

@@ -33,6 +33,8 @@ export class DemoAdapter {
     delete entry.enableTarget;
   }
   async busy() { return false; }
+  async coreReady() { return true; }
+  async coreRestartFinished() { return true; }
   async jobDone() { return true; }
 
   async observe(item) {

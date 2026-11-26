@@ -351,14 +351,17 @@ export class SupervisorAdapter {
     return (data.jobs || []).some((job) => job.done === false && /update|backup|restore|restart/i.test(job.name));
   }
 
-  async jobDone(id) {
+  async jobDone(id, onProgress) {
     let job;
     try { job = await this.request(`/jobs/${enc(id)}`); }
     catch (error) {
       if (error.status !== 404) throw error;
       return true; // The installed version or the backup manifest still has to verify.
     }
-    if (!job.done) return false;
+    if (!job.done) {
+      onProgress?.(job.progress);
+      return false;
+    }
     const errors = (job.errors || []).map((error) => error.message || String(error));
     if (errors.length) throw new EndpointError(errors.join('. ').slice(0, 500));
     return true;
@@ -366,6 +369,19 @@ export class SupervisorAdapter {
 
   async systemState() {
     return this.ws('subscribe_system_state', {event: true});
+  }
+
+  async coreReady() {
+    const config = await this.core('config');
+    return config.state === undefined || config.state === 'RUNNING';
+  }
+
+  async coreRestartFinished(requestedAt) {
+    const data = await this.request('/jobs/info');
+    const job = (data.jobs || []).find((job) => job.name === 'home_assistant_core_restart'
+      && Date.parse(job.created) >= requestedAt);
+    if (job?.done && job.errors?.length) throw new EndpointError('Supervisor reported that the Home Assistant restart failed.');
+    return Boolean(job?.done);
   }
 
   async observe(item) {
@@ -377,7 +393,9 @@ export class SupervisorAdapter {
       const restart = systemRestart || Boolean(repairs?.issues.some((issue) =>
         issue.domain === 'marketplace' && issue.issue_id.startsWith('restart_required_')));
       return {version: attrs.installed_version, latest: attrs.latest_version, available: state.state === 'on',
-        inProgress: inProgress(attrs), ready: !['unavailable', 'unknown'].includes(state.state), restart};
+        inProgress: inProgress(attrs), progress: attrs.update_percentage
+          ?? (typeof attrs.in_progress === 'number' ? attrs.in_progress : undefined),
+        ready: !['unavailable', 'unknown'].includes(state.state), restart};
     }
     const path = item.category === 'app' ? `/addons/${enc(item.key)}/info` : `/${enc(item.key)}/info`;
     const data = await this.request(path);
@@ -456,7 +474,7 @@ export class SupervisorAdapter {
   }
 
   restart(item) {
-    return this.request(item.category === 'os' ? '/host/reboot' : '/core/restart', {}, {timeout: 120_000});
+    return this.request(item.category === 'os' ? '/host/reboot' : '/core/restart', {}, {timeout: 240_000});
   }
 
   async checkRollback(item) {

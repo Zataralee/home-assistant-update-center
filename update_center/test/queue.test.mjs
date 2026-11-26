@@ -24,6 +24,8 @@ function setup(t, items) {
     async refresh() { return []; },
     async list() { return {items, errors: [], timezone: 'America/Los_Angeles'}; },
     async busy() { return false; },
+    async coreReady() { return true; },
+    async coreRestartFinished() { return false; },
     async observe(item) { return this.values.get(item.id); },
     async backup(item) { this.actions.push(['backup', item.id]); return {slug: 'backup-' + item.key}; },
     async findBackup(slug) { return {slug}; },
@@ -38,9 +40,10 @@ function setup(t, items) {
     async restart(item) {
       this.actions.push(['restart', item.id]);
       const value = this.values.get(item.id);
-      value.version = value.pending;
+      if (value.pending) value.version = value.pending;
       value.pending = null;
       value.bootSlot = 'B';
+      value.restart = false;
     },
     async checkRollback(item) { assert(item.backupSlug || item.bootSlot); },
     async revert(item) {
@@ -121,6 +124,7 @@ test('priority, backup verification and an OS reboot persist across process inst
   const app = makeItem('app', 'MQTT');
   const manual = makeItem('firmware', 'Sensor', '1', '2', 'Manufacturer only');
   const {adapter, queue, path} = setup(t, [os, app, manual]);
+  queue.settings({...defaults, restartAfterEach: false});
   assert.equal(await queue.start('Schedule'), 2);
   for (let step = 0; step < 8; step++) await queue.advance();
   assert.equal(queue.state.run.items[1].stage, 'reboot-ready');
@@ -139,6 +143,7 @@ test('priority, backup verification and an OS reboot persist across process inst
 test('an ambiguous update submission is verified after restart without a duplicate POST', async (t) => {
   const app = makeItem('app', 'App');
   const {adapter, queue, path} = setup(t, [app]);
+  queue.settings({...defaults, restartAfterEach: false});
   adapter.install = async (item) => {
     adapter.actions.push(['install', item.id]);
     adapter.values.get(item.id).version = item.to;
@@ -164,6 +169,53 @@ test('a failed backup pauses the plan and never starts an install', async (t) =>
   assert.deepEqual(queue.state.run.items.map((item) => item.status), ['failed', 'queued']);
   assert.match(queue.state.alerts[0].message, /Backup manifest missing/);
   assert.equal(adapter.actions.some(([type]) => type === 'install'), false);
+});
+
+test('the default restarts Core after an app and waits for recovery before the next update', async (t) => {
+  const app = makeItem('app', 'App');
+  const core = makeItem('core', 'Core');
+  const {adapter, queue, path} = setup(t, [app, core]);
+  let coreReady = false;
+  adapter.coreReady = async () => coreReady;
+  await queue.start('Run now');
+  assert.equal(queue.state.run.restartAfterEach, true);
+  for (let step = 0; step < 5; step++) await queue.advance();
+  assert.equal(queue.state.run.items[0].stage, 'reboot-submitted');
+  const resumed = new UpdateQueue(adapter, path);
+  await resumed.advance();
+  assert.equal(resumed.state.run.items[0].stage, 'reboot-submitted');
+  assert.equal(resumed.state.run.items[1].status, 'queued');
+  coreReady = true;
+  await drain(resumed);
+  assert.deepEqual(adapter.actions, [
+    ['backup', app.id], ['install', app.id], ['restart', app.id], ['backup', core.id], ['install', core.id],
+  ]);
+  assert.equal(resumed.state.history.find((entry) => entry.item.id === app.id).item.restartAcknowledged, true);
+});
+
+test('a required Marketplace restart still runs with the default restart policy turned off', async (t) => {
+  const marketplace = makeItem('marketplace', 'Card');
+  const {adapter, queue, path} = setup(t, [marketplace]);
+  queue.settings({...defaults, restartAfterEach: false});
+  const install = adapter.install;
+  adapter.install = async (item) => {
+    await install.call(adapter, item);
+    adapter.values.get(item.id).restart = true;
+  };
+  const restart = adapter.restart;
+  adapter.restart = async (item) => {
+    await restart.call(adapter, item);
+    throw Object.assign(new Error('Connection lost after submitting restart'), {transient: true});
+  };
+  await queue.start('Run now');
+  for (let step = 0; step < 5; step++) await queue.advance();
+  const resumed = new UpdateQueue(adapter, path);
+  await resumed.advance();
+  assert.equal(resumed.state.run.items[0].stage, 'reboot-submitted');
+  adapter.coreRestartFinished = async (time) => time > 0;
+  await drain(resumed);
+  assert.deepEqual(adapter.actions, [['backup', marketplace.id], ['install', marketplace.id], ['restart', marketplace.id]]);
+  assert.equal(resumed.state.history[0].outcome, 'done');
 });
 
 test('a successful rollback holds the release from the next plan', async (t) => {

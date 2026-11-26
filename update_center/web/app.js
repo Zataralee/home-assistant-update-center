@@ -10,9 +10,9 @@ const labels = {
   deferred: ['Deferred', 'amber'],
   'backup-submitted': ['Backing up', 'violet'],
   'install-ready': ['Preparing', 'violet'],
-  'install-submitted': ['Installing / verifying', 'violet'],
+  'install-submitted': ['Installing and verifying', 'violet'],
   'reboot-ready': ['Restart pending', 'violet'],
-  'reboot-submitted': ['Waiting for restart', 'violet'],
+  'reboot-submitted': ['Waiting for Home Assistant', 'violet'],
 };
 let view;
 let page = 'queue';
@@ -62,7 +62,8 @@ function showNotice(message, error = false) {
 }
 
 function connected(ok) {
-  $('#connection').textContent = ok ? 'Connected' : 'Connection unavailable';
+  $('#connection').textContent = ok ? 'Connected' : view?.run?.items.some((item) => item.stage?.startsWith('reboot-'))
+    ? 'Waiting for Home Assistant' : 'Connection unavailable';
   $('#connection-dot').className = 'dot ' + (ok ? 'green' : 'amber');
 }
 
@@ -194,6 +195,12 @@ function enableInProgress(item) {
 function updateStatus(item) {
   const review = marketplaceReview(item);
   const status = item.status === 'working' ? item.stage : item.status;
+  if (status === 'reboot-submitted') {
+    return [item.category === 'os' ? 'Restarting host' : 'Restarting Home Assistant', 'violet'];
+  }
+  if (typeof item.progress === 'number' && ['backup-submitted', 'install-submitted'].includes(status)) {
+    return [labels[status][0] + ' · ' + item.progress + '%', 'violet'];
+  }
   return labels[status] || ({
     enabling: ['Enabling…', 'violet'],
     loading: ['Checking for update…', 'violet'],
@@ -363,11 +370,39 @@ function showAttention(show) {
   $(show ? '#back-to-plan' : '#attention-metric').focus();
 }
 
+function renderRunOverview(run) {
+  const overview = $('#run-overview');
+  overview.hidden = !run;
+  if (!run) return;
+  const queued = run.items.filter((item) => item.status === 'queued');
+  const current = run.items.find((item) => item.status === 'working')
+    || (run.phase === 'running' ? queued[0] : run.items.find((item) => item.status === 'failed'));
+  const next = run.phase === 'canceling' ? null : queued.find((item) => item !== current);
+  const status = current?.status === 'queued' ? ['Preparing update', 'violet'] : current && updateStatus(current);
+  const key = JSON.stringify([run.id, run.phase, current?.id, status, next?.id]);
+  if (overview.dataset.progress === key) return;
+  overview.dataset.progress = key;
+  const now = node('div');
+  now.append(node('h2', current?.status === 'failed' ? 'Needs attention' : 'Now updating'),
+    node('strong', current?.name || (run.phase === 'paused' ? 'Run paused' : 'Finishing run')));
+  if (current) {
+    now.append(node('p', current.from + ' → ' + current.to), badge(...status));
+  }
+  const following = node('div');
+  following.append(node('h2', 'Up next'), node('strong', next?.name || 'No updates queued'));
+  if (next) {
+    const note = run.phase === 'paused' ? ' · waiting to resume' : '';
+    following.append(node('p', next.from + ' → ' + next.to + note));
+  }
+  overview.replaceChildren(now, following);
+}
+
 function renderQueue() {
   const {settings, run, items, errors, scanned, scanRequested} = view;
   const ready = items.filter((item) => !item.reason && !item.reviewOnly && !enableInProgress(item)).length;
   const liveRemaining = run?.items.filter((item) => ['queued', 'working'].includes(item.status)).length;
   const issues = attentionItems();
+  renderRunOverview(run);
   $('#schedule-dot').className = 'dot ' + (settings.enabled ? 'green' : '');
   $('#schedule-state').textContent = settings.enabled ? 'Schedule enabled' : 'Schedule off';
   $('#schedule-summary').textContent = settings.enabled
@@ -555,7 +590,7 @@ function populateSettings() {
   for (const key of ['time', 'timezone']) {
     form.elements.namedItem(key).value = settings[key];
   }
-  for (const key of ['enabled', 'backup']) form.elements.namedItem(key).checked = settings[key];
+  for (const key of ['enabled', 'backup', 'restartAfterEach']) form.elements.namedItem(key).checked = settings[key];
   form.elements.namedItem('excluded').value = settings.excluded.join('\n');
   $('#days').replaceChildren(...dayNames.map((name, day) => {
     const label = node('label');
@@ -728,7 +763,10 @@ $('#scan').addEventListener('click', () => action('scan', {}, 'Update sources ch
 $('#start').addEventListener('click', () => {
   if (!view) return;
   const count = view.items.filter((item) => !item.reason && !item.reviewOnly && !enableInProgress(item)).length;
-  confirm('Start an update run?', count + ' updates are ready. The queue will be refreshed and installed in priority order. Home Assistant or the host may restart.',
+  const restart = view.settings.restartAfterEach
+    ? 'Home Assistant will restart after each update. Core and OS updates use their own restart.'
+    : 'Home Assistant will restart when an update requires it.';
+  confirm('Start an update run?', count + ' updates are ready. The queue will be refreshed and installed in priority order. ' + restart,
     'Start updates', () => action('start', {}, (queued) => queued ? queued + ' updates queued.' : 'No eligible updates remain.'));
 });
 $('#test-alert').addEventListener('click', () => action('test-alert', {}, 'Test notification queued.'));
@@ -759,7 +797,7 @@ $('#settings').addEventListener('submit', (event) => {
   const notifyTarget = notifyAction === genericNotification ? notificationTarget.value
     : notifyAction && notifyAction === view.settings.notifyAction ? view.settings.notifyTarget : '';
   action('settings', {settings: {
-    enabled: form.has('enabled'), backup: form.has('backup'),
+    enabled: form.has('enabled'), backup: form.has('backup'), restartAfterEach: form.has('restartAfterEach'),
     days: form.getAll('day').map(Number), time: form.get('time'), timezone: form.get('timezone').trim(),
     notifyAction, notifyTarget, backupLocation: backupLocation.value, priority: ordering,
     shareDiagnostics: view.settings.shareDiagnostics,

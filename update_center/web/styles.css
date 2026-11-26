@@ -65,6 +65,12 @@ button.metric:hover, button.metric[aria-expanded="true"] { border-color: #626e98
 .metric:nth-child(2) strong { color: var(--amber); }
 .metric:nth-child(3) strong { color: var(--green); }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.run-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 16px; }
+.run-overview > div { padding: 15px 18px; min-width: 0; }
+.run-overview > div + div { border-left: 1px solid var(--line); }
+.run-overview h2 { font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+.run-overview strong { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.run-overview p { color: var(--muted); font-size: 12px; margin: 4px 0 7px; }
 .queue-panel { overflow: hidden; }
 .panel-head, .panel-footer { padding: 16px 20px; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -159,6 +165,8 @@ dialog .actions { justify-content: flex-end; }
   .workspace { padding: 12px 13px 32px; }
   .hero { padding: 19px; gap: 15px; }
   .metrics { gap: 6px; margin: 11px 0; }
+  .run-overview { grid-template-columns: 1fr; }
+  .run-overview > div + div { border-left: 0; border-top: 1px solid var(--line); }
   .metric { padding: 11px 8px; }
   .metric strong { font-size: 19px; }
   .metric span { font-size: 11px; }

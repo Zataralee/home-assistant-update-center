@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Show the current and next updates during a run, with per-update stages and progress when available.
+- Restart Home Assistant after each update by default. Turn off the option to restart only when required. Wait for Home Assistant and the updated target before advancing.
+
 ## 0.1.5
 
 - Automatically check for updates when Update Center opens.
