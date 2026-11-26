@@ -1,0 +1,110 @@
+name: Build Update Center images
+
+on:
+  push:
+    paths:
+      - 'update_center/**'
+  pull_request:
+    paths:
+      - 'update_center/**'
+  workflow_dispatch:
+    inputs:
+      publish_version:
+        description: 'Leave blank for build only. Enter the exact app version to publish its GHCR image.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      image: ${{ steps.metadata.outputs.image }}
+      platforms: ${{ steps.metadata.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: metadata
+        run: |
+          python3 -m venv "$RUNNER_TEMP/image-metadata"
+          "$RUNNER_TEMP/image-metadata/bin/pip" install --disable-pip-version-check PyYAML==6.0.3
+          "$RUNNER_TEMP/image-metadata/bin/python" scripts/image-metadata.py >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build both app architectures
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+          IMAGE: ${{ steps.metadata.outputs.image }}
+          PLATFORMS: ${{ steps.metadata.outputs.platforms }}
+        run: |
+          docker buildx build --platform "$PLATFORMS" --build-arg "BUILD_VERSION=$VERSION" \
+            --tag "$IMAGE:$VERSION" --output "type=oci,dest=$RUNNER_TEMP/update-center.tar" update_center
+          python3 - "$RUNNER_TEMP/update-center.tar" "$PLATFORMS" "$VERSION" <<'PY'
+          import json
+          import sys
+          import tarfile
+
+          with tarfile.open(sys.argv[1]) as archive:
+              def read(path):
+                  return json.load(archive.extractfile(path))
+
+              def platforms(index):
+                  for item in index["manifests"]:
+                      if item["mediaType"].endswith(("image.index.v1+json", "manifest.list.v2+json")):
+                          yield from platforms(read("blobs/" + item["digest"].replace(":", "/")))
+                      elif (platform := item.get("platform")) and platform["architecture"] != "unknown":
+                          manifest = read("blobs/" + item["digest"].replace(":", "/"))
+                          config = read("blobs/" + manifest["config"]["digest"].replace(":", "/"))
+                          if config["config"]["Labels"]["io.hass.version"] != sys.argv[3]:
+                              raise SystemExit("Image version label differs from config.yaml.")
+                          yield f"{platform['os']}/{platform['architecture']}"
+
+              actual = sorted(platforms(read("index.json")))
+              if actual != sorted(sys.argv[2].split(",")):
+                  raise SystemExit(f"Unexpected image platforms: {actual}")
+          PY
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_version != ''
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: update-center-ghcr
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REQUESTED_VERSION: ${{ inputs.publish_version }}
+      VERSION: ${{ needs.build.outputs.version }}
+      IMAGE: ${{ needs.build.outputs.image }}
+      PLATFORMS: ${{ needs.build.outputs.platforms }}
+    steps:
+      - name: Confirm the exact version
+        run: |
+          if [[ "$REQUESTED_VERSION" != "$VERSION" ]]; then
+            echo 'The requested version must match config.yaml.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Publish the versioned manifest
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if result=$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1); then
+            echo 'This version already exists in GHCR. Choose a new version.' >&2
+            exit 1
+          elif ! grep -qiE 'not found|manifest unknown|name unknown' <<< "$result"; then
+            printf '%s\n' "$result" >&2
+            exit 1
+          fi
+          docker buildx build --platform "$PLATFORMS" --build-arg "BUILD_VERSION=$VERSION" \
+            --tag "$IMAGE:$VERSION" --push update_center
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
