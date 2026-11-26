@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Allow for slow Core startup and recover restart verification if the original request is interrupted.
+
 ## 0.1.6
 
 - Show the current and next updates during a run, with per-update stages and progress when available.

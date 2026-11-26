@@ -45,7 +45,7 @@ export class SupervisorAdapter {
     this.base = base;
   }
 
-  async request(path, body, {core = false, timeout = 20_000} = {}) {
+  async request(path, body, {core = false, raw = false, timeout = 20_000} = {}) {
     let response;
     let result;
     try {
@@ -57,6 +57,7 @@ export class SupervisorAdapter {
         redirect: 'error',
       });
       const text = await response.text();
+      if (raw && response.ok) return text;
       try { result = JSON.parse(text); } catch { result = null; }
     } catch {
       throw new EndpointError(`${core ? 'Home Assistant' : 'Supervisor'} did not respond.`, {transient: true});
@@ -381,7 +382,14 @@ export class SupervisorAdapter {
     const job = (data.jobs || []).find((job) => job.name === 'home_assistant_core_restart'
       && Date.parse(job.created) >= requestedAt);
     if (job?.done && job.errors?.length) throw new EndpointError('Supervisor reported that the Home Assistant restart failed.');
-    return Boolean(job?.done);
+    if (job) return Boolean(job.done);
+    if (!(await this.coreReady())) return false;
+    // Supervisor can remove a successful restart job before an interrupted caller sees its result.
+    const logs = await this.request('/supervisor/logs?lines=800&no_colors', undefined, {raw: true, timeout: 12_000});
+    return logs.split(/\r?\n/).some((line) => {
+      const restart = line.match(/^(\d{4}-\d{2}-\d{2}[ T]\S+)\s+INFO\s+.*\[supervisor\.docker\.manager\] Restarting homeassistant\s*$/);
+      return restart && Date.parse(restart[1].replace(' ', 'T')) >= requestedAt;
+    });
   }
 
   async observe(item) {
@@ -474,7 +482,8 @@ export class SupervisorAdapter {
   }
 
   restart(item) {
-    return this.request(item.category === 'os' ? '/host/reboot' : '/core/restart', {}, {timeout: 240_000});
+    return this.request(item.category === 'os' ? '/host/reboot' : '/core/restart', {},
+      {timeout: item.category === 'os' ? 240_000 : 12 * 60_000});
   }
 
   async checkRollback(item) {

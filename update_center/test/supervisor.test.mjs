@@ -269,3 +269,25 @@ test('explicit local backup selection verifies the Supervisor null locality', as
   result.locations = ['Backups'];
   assert.equal(await adapter.findBackup('archive', '', '.local'), null);
 });
+
+test('restart verification can recover after Supervisor removes the job', async () => {
+  const adapter = fixture();
+  const requestedAt = Date.parse('2026-01-05T06:07:30.000+00:00');
+  let ready = false;
+  let logs = '2026-01-05 06:07:25.000+00:00 INFO (MainThread) [supervisor.docker.manager] Restarting homeassistant';
+  let logReads = 0;
+  adapter.coreReady = async () => ready;
+  adapter.request = async (path, body, options) => {
+    if (path === '/jobs/info') return {jobs: []};
+    assert.equal(path, '/supervisor/logs?lines=800&no_colors');
+    assert.equal(options.raw, true);
+    logReads++;
+    return logs;
+  };
+  assert.equal(await adapter.coreRestartFinished(requestedAt), false);
+  assert.equal(logReads, 0);
+  ready = true;
+  assert.equal(await adapter.coreRestartFinished(requestedAt), false);
+  logs += '\n2026-01-05 06:07:35.000+00:00 INFO (MainThread) [supervisor.docker.manager] Restarting homeassistant';
+  assert.equal(await adapter.coreRestartFinished(requestedAt), true);
+});
