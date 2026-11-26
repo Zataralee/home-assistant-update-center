@@ -1,6 +1,8 @@
 # Home Assistant Update Center
 
-Update Center is a local Home Assistant OS app for Core 2026.11 and later. It discovers pending updates, plans a queue by priority, and runs it one item at a time. Its dashboard shows what is ready, what needs attention, and which completed updates have a recovery path.
+[![Add repository in My Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FZataralee%2Fhome-assistant-update-center)
+
+Update Center is an experimental Home Assistant OS app for Core 2026.11 and later. It discovers pending updates, plans a queue by priority, and runs it one item at a time. Its dashboard shows what is ready, what needs attention, and which completed updates have a recovery path. The repository and its container images must be public for the button above to work on a new Home Assistant installation.
 
 ## Try the dashboard locally
 
@@ -14,11 +16,13 @@ Open [the local demo](http://127.0.0.1:8099). Demo mode binds to loopback and us
 
 ## Install on Home Assistant OS
 
-1. Copy the `update_center` directory into the host's `local_apps` share. Some installations expose the same share as `addons`. From Windows PowerShell 7, `./scripts/Copy-VerifiedApp.ps1 -AppsShare '\\homeassistant\local_apps'` copies and verifies the exact app files on GitHub's `main` branch.
-2. Open **Settings → Apps → App store** and reload the store from its menu. Open **Update Center** in the local apps section, install it, and start it.
-3. Choose **Open Web UI**. Enable **Show in sidebar** if you want direct access. The app uses administrator-only ingress, the Supervisor manager role, and the Core API. It has no published network port.
-4. Open **Schedule & rules** to choose days, a start time, update priorities, a backup destination, and a notification destination. Scheduled installs start disabled. Use **Check for updates** to review the plan before enabling them.
+1. Use the My Home Assistant button, or open **Settings → Apps → Install app → Repositories** and add `https://github.com/Zataralee/home-assistant-update-center`.
+2. Open **Update Center** in the app store. Select **Install**, then **Start**.
+3. Select **Open Web UI**. Enable **Show in sidebar** if you want direct access. The UI requires a Home Assistant administrator.
+4. Open **Schedule & rules** to choose days, a start time, update priorities, a backup destination, and a notification destination. Automatic installs start off. Opening the app checks for updates and shows the plan.
 5. For Marketplace, open **Settings → Marketplace** and accept its notice as an administrator. Then use **Enable Marketplace updates** in Update Center to create its installer automation. Home Assistant's UI-managed automations must be loaded. The automation is restricted to Marketplace update entities and appears in the normal Automations list.
+
+The Supervisor `manager` role covers app and system updates, update discovery, backup targets and jobs, recovery, and required restarts. The Core API covers discovery of update entities, Marketplace actions, administrator verification, and alerts. The manifest uses administrator-only ingress without host networking, host directory mappings, or published ports.
 
 ## Scheduling and failures
 
@@ -30,7 +34,7 @@ Open [the local demo](http://127.0.0.1:8099). Demo mode binds to loopback and us
 
 ## Backups and recovery
 
-With backups enabled, Update Center verifies a Supervisor backup before installing. App backups include the app and its data. Other updates get a Home Assistant backup. Select the Supervisor default, local storage, or a storage mount configured for backups. Destinations managed by Core, including Home Assistant Cloud and Google Drive, appear disabled for Supervisor backups. Update Center creates backups without a separate archive password, so use storage you control. Backups stay visible in **Settings → System → Backups** and count toward storage use.
+With backups enabled, Update Center verifies a Supervisor backup before installing. A failed or unverified backup pauses the run before the install step. App backups include the app and its data. Other updates get a Home Assistant backup. Select the Supervisor default, local storage, or a storage mount configured for backups. Destinations managed by Core, including Home Assistant Cloud and Google Drive, appear disabled for Supervisor backups. Update Center creates backups without a separate archive password, so use storage you control. Backups stay visible in **Settings → System → Backups** and count toward storage use.
 
 | Update type | Install | Revert |
 | --- | --- | --- |
@@ -51,12 +55,14 @@ Open **Report an issue** and write a title and description. Review the body befo
 
 ## Git and releases
 
-Run the checks, commit the change, and push to GitHub before deploying. GitHub Actions runs the tests on every push and pull request. The Windows copy script checks the remote revision and sources the installation from that Git commit.
+Use `update_center/config.yaml` as the source for the container name, version tag, and architectures. The **Build Update Center images** workflow builds and checks an OCI image for each declared architecture on app changes. A manual dispatch with an exact `publish_version` is the explicit GHCR publishing step. The workflow refuses to overwrite a published version.
 
-Once a release is verified and published, users can add the public repository under **Settings → Apps → Install app → Repositories**. This is a Home Assistant OS app repository. Home Assistant's separate Marketplace installs integrations, dashboard resources, themes, and templates.
+When public rollout is approved, first land the workflow and its metadata script on the default branch if they are not already there. Dispatch the workflow on the reviewed app commit. After the image is published, set its package visibility to public and verify that both architectures can pull it without credentials. Then advance the default branch to the app version and make the repository public. The stable slug is `update_center`.
 
 ## Verification
 
 `node --test update_center/test/*.test.mjs` exercises the queue, simulated Supervisor/Core responses, and diagnostic privacy. The browser demo exercises the full interface, including a simulated update and revert.
+
+Beta verification used a clean amd64 HAOS 18.4 VM with Core 2026.11.3, an isolated Git catalog, and a loopback container registry. The beta was added, installed, and started from a prebuilt image. Upgrading from 0.1.7 preserved settings. A missing backup destination paused a disposable app update before install and left its old version running. The amd64 and aarch64 images were built and inspected. The HAOS install and upgrade checks ran on amd64.
 
 [Home Assistant app ingress](https://contributors.home-assistant.io/apps/guides/ingress/) · [Supervisor backups](https://contributors.home-assistant.io/apps/supervisor-api/backups/) · [OS update and boot slots](https://contributors.home-assistant.io/apps/supervisor-api/host/#os) · [Marketplace updates](https://www.home-assistant.io/integrations/marketplace/#keeping-installations-up-to-date)

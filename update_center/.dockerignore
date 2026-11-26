@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!package.json
+!server.mjs
+!supervisor.mjs
+!queue.mjs
+!demo.mjs
+!support.mjs
+!web/
+!web/**

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0-beta.1
+
+- Prepare the experimental Home Assistant Apps beta with versioned GHCR images for amd64 and aarch64.
+
 ## 0.1.7
 
 - Allow for slow Core startup and recover restart verification if the original request is interrupted.

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { UpdateQueue, defaults, scheduleSlot } from '../queue.mjs';
+import { UpdateQueue, categories, defaults, scheduleSlot } from '../queue.mjs';
 
 const makeItem = (category, name, from = '1', to = '2', reason = '') =>
   ({id: `${category}:${name}`, key: category, category, name, from, to, reason});
@@ -169,6 +169,34 @@ test('a failed backup pauses the plan and never starts an install', async (t) =>
   assert.deepEqual(queue.state.run.items.map((item) => item.status), ['failed', 'queued']);
   assert.match(queue.state.alerts[0].message, /Backup manifest missing/);
   assert.equal(adapter.actions.some(([type]) => type === 'install'), false);
+});
+
+test('a backup creation failure blocks installs in every supported category', async (t) => {
+  for (const category of Object.keys(categories)) {
+    await t.test(category, async (t) => {
+      const item = makeItem(category, 'Target');
+      const {adapter, queue} = setup(t, [item]);
+      adapter.backup = async () => { throw new Error('Backup destination is unavailable'); };
+      await queue.start('Run now');
+      await drain(queue);
+      assert.equal(queue.state.run.phase, 'paused');
+      assert.equal(queue.state.history[0].step, 'backup-submitted');
+      assert.deepEqual(adapter.actions.map(([action]) => action), ['notification']);
+      assert.equal(adapter.values.get(item.id).version, item.from);
+    });
+  }
+});
+
+test('a fresh installation discovers an update during its maintenance window without installing it', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  assert.equal(scheduleSlot(new Date(), queue.state.settings, 'America/Los_Angeles'), '2026-06-06');
+  await queue.tick();
+  assert.equal(queue.view().items.length, 1);
+  assert.equal(queue.state.settings.enabled, false);
+  assert.equal(queue.state.settings.shareDiagnostics, false);
+  assert.equal(queue.state.run, null);
+  assert.deepEqual(adapter.actions, []);
 });
 
 test('the default restarts Core after an app and waits for recovery before the next update', async (t) => {
