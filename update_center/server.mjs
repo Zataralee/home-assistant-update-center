@@ -63,6 +63,10 @@ async function bodyOf(req) {
 
 const actions = {
   scan: () => queue.scan(true),
+  'scan-on-open': () => {
+    queue.requestScan();
+    if (!queue.state.run) void tick();
+  },
   start: () => queue.start('Run now'),
   pause: () => queue.pause(),
   resume: () => queue.resume(),
@@ -124,7 +128,7 @@ const server = createServer(async (req, res) => {
     }
     const body = await bodyOf(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Conflict('Expected a JSON object.');
-    const result = ['pause', 'cancel', 'diagnostic-sharing'].includes(action)
+    const result = ['pause', 'cancel', 'diagnostic-sharing', 'scan-on-open'].includes(action)
       ? actions[action](body)
       : await queue.exclusive(() => actions[action](body));
     return send(res, 200, {result, view: view()});

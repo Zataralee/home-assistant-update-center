@@ -120,7 +120,8 @@ function writeJournal(path, state) {
 
 const at = () => new Date().toISOString();
 const jobError = (error) => error instanceof Error ? error.message : String(error);
-const waitingForEntity = 'Waiting for the Home Assistant update entity';
+const checkingMarketplaceUpdate = 'Checking Marketplace update';
+const enableInProgress = (review) => ['enabling', 'loading'].includes(review.status);
 
 export class UpdateQueue {
   constructor(adapter, path, {timeout = 30 * 60_000} = {}) {
@@ -131,7 +132,8 @@ export class UpdateQueue {
     this.inventory = {items: [], timezone: '', scanned: null, errors: []};
     this.locked = false;
     this.lastScanTime = 0;
-    this.marketplaceLoading = new Map();
+    this.scanRequested = false;
+    this.marketplaceReviews = new Map();
   }
 
   save() {
@@ -139,11 +141,27 @@ export class UpdateQueue {
   }
 
   view() {
+    const items = new Map(orderUpdates(this.inventory.items, this.state.settings, this.state.held)
+      .map((item) => [item.id, item]));
+    for (const [id, review] of this.marketplaceReviews) {
+      const item = items.get(id);
+      const progress = enableInProgress(review);
+      if (!item && !progress && review.status !== 'cleared') continue;
+      if (review.status === 'ready' && item.reason) continue;
+      if (review.status === 'cleared' && item) continue;
+      items.set(id, {...(item || review.item), ...(progress && {reason: checkingMarketplaceUpdate}),
+        reviewOnly: !item,
+        marketplaceReview: {
+          status: review.status === 'loading' && review.fastUntil <= Date.now() ? 'waiting' : review.status,
+          error: review.error,
+          restartRequired: review.restartRequired,
+        },
+      });
+    }
     return {
       ...this.state, ...this.inventory, demo: Boolean(this.adapter.demo),
-      items: orderUpdates(this.inventory.items, this.state.settings, this.state.held).map((item) =>
-        this.marketplaceLoading.has(item.id) && (item.enableTarget || item.reason === waitingForEntity)
-          ? {...item, verifyingEnable: true} : item),
+      scanRequested: this.scanRequested,
+      items: [...items.values()],
     };
   }
 
@@ -159,17 +177,28 @@ export class UpdateQueue {
 
   async scan(refresh = false) {
     const refreshErrors = refresh ? await this.adapter.refresh() : [];
-    const data = await this.adapter.list();
+    const verifying = [...this.marketplaceReviews].filter(([, review]) => review.status === 'loading').map(([id]) => id);
+    const {currentMarketplaceEntities = [], ...data} = await this.adapter.list(verifying);
     this.inventory = {...data, scanned: at(), errors: [...refreshErrors, ...data.errors]};
     this.lastScanTime = Date.now();
-    if (!data.errors.some((error) => error.blocking || error.source === 'Marketplace')) {
-      for (const [id, until] of this.marketplaceLoading) {
-        if (until <= this.lastScanTime || !data.items.some((item) =>
-          item.id === id && (item.enableTarget || item.reason === waitingForEntity))) {
-          this.marketplaceLoading.delete(id);
-        }
+    if (!verifying.length || data.errors.some((error) => error.source === 'Registry' || error.source === 'Entities')) return;
+    const items = new Map(orderUpdates(data.items, this.state.settings, this.state.held).map((item) => [item.id, item]));
+    for (const id of verifying) {
+      const review = this.marketplaceReviews.get(id);
+      const item = items.get(id);
+      if (item?.nativeMarketplace && item.reason !== 'Update source unavailable') {
+        review.status = item.reason ? 'held' : 'ready';
+      } else if (!item && currentMarketplaceEntities.includes(id)) {
+        review.status = 'cleared';
+      } else if (review.error && item?.enableTarget && review.fastUntil <= Date.now()) {
+        review.status = 'failed';
       }
+      if (!enableInProgress(review)) review.expiresAt = Date.now() + 10 * 60_000;
     }
+  }
+
+  requestScan() {
+    this.scanRequested = true;
   }
 
   async enableMarketplaceUpdates(selection) {
@@ -188,33 +217,34 @@ export class UpdateQueue {
     const items = selection.map((choice) => {
       const item = current.get(choice.id);
       if (item?.category !== 'marketplace' || item.to !== choice.to || item.enableTarget !== choice.enableTarget
-        || this.marketplaceLoading.has(choice.id)) {
+        || (this.marketplaceReviews.has(choice.id) && enableInProgress(this.marketplaceReviews.get(choice.id)))) {
         throw new Conflict('The Marketplace selection changed. Review the latest update list and try again.');
       }
       return item;
     });
-    const results = [];
+    for (const item of items) this.marketplaceReviews.set(item.id, {item: {...item}, status: 'enabling'});
     for (const item of items) {
-      const {id, name} = item;
+      const review = this.marketplaceReviews.get(item.id);
       try {
         const result = await this.adapter.enableMarketplaceUpdate(item);
-        this.marketplaceLoading.set(id, Date.now() + 45_000);
-        results.push({id, name, ...(result?.require_restart && {restartRequired: true})});
+        review.status = 'loading';
+        review.restartRequired = result?.require_restart;
+        review.fastUntil = Date.now() + 60_000;
       } catch (error) {
-        results.push({id, name, error: jobError(error)});
+        review.error = jobError(error);
+        if (error.transient) {
+          review.status = 'loading';
+          review.fastUntil = Date.now() + 60_000;
+        } else {
+          review.status = 'failed';
+          review.expiresAt = Date.now() + 10 * 60_000;
+        }
       }
     }
     await this.scan();
-    const updated = new Map(this.view().items.map((item) => [item.id, item]));
-    return results.map((result) => {
-      const item = updated.get(result.id);
-      if (result.error && (!item || item.enableTarget)) return {...result, status: 'failed'};
-      if (item?.verifyingEnable) return {...result, status: 'loading'};
-      if (item?.reason) return {...result, status: 'held', reason: item.reason};
-      if (!item) {
-        return {...result, status: this.inventory.errors.length || result.error ? 'loading' : 'cleared'};
-      }
-      return {...result, status: 'ready'};
+    return items.map(({id, name}) => {
+      const {status, error} = this.marketplaceReviews.get(id);
+      return {id, name, status, error};
     });
   }
 
@@ -561,8 +591,17 @@ export class UpdateQueue {
       if (this.state.run) await this.advance();
       else {
         const now = Date.now();
-        for (const [id, until] of this.marketplaceLoading) if (until <= now) this.marketplaceLoading.delete(id);
-        if (now - this.lastScanTime > (this.marketplaceLoading.size ? 4000 : 3 * 60_000)) await this.scan();
+        for (const [id, review] of this.marketplaceReviews) {
+          if (review.expiresAt <= now) this.marketplaceReviews.delete(id);
+        }
+        const verifying = [...this.marketplaceReviews.values()].some((review) =>
+          review.status === 'loading' && review.fastUntil > now);
+        if (this.scanRequested) {
+          try { await this.scan(true); }
+          finally { this.scanRequested = false; }
+        } else if (now - this.lastScanTime > (verifying ? 4000 : 3 * 60_000)) {
+          await this.scan();
+        }
         const {settings, lastSlot} = this.state;
         const slot = settings.enabled && scheduleSlot(new Date(), settings, this.inventory.timezone);
         if (slot && slot !== lastSlot) {

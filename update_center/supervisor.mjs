@@ -224,7 +224,7 @@ export class SupervisorAdapter {
     return true;
   }
 
-  async list() {
+  async list(reviewedIds = []) {
     const requests = {
       Supervisor: this.request('/supervisor/info'),
       Core: this.request('/core/info'),
@@ -247,6 +247,12 @@ export class SupervisorAdapter {
     }));
     const registry = sources.Registry || [];
     const entries = new Map(registry.map((entry) => [entry.entity_id, entry]));
+    const reviewed = new Set(reviewedIds);
+    const currentRepositories = new Map(reviewed.size ? (sources.Marketplace || [])
+      .filter((repository) => repository.installed && !repository.pending_upgrade
+        && repository.installed_version === repository.available_version)
+      .map((repository) => [String(repository.id), repository.installed_version]) : []);
+    const currentMarketplaceEntities = [];
     const skipped = new Map((sources.Entities || []).filter((entity) =>
       entries.get(entity.entity_id)?.platform === 'hassio' && entity.attributes.skipped_version)
       .map((entity) => [entity.attributes.title, entity]));
@@ -280,10 +286,15 @@ export class SupervisorAdapter {
       const attrs = entity.attributes;
       const skippedUpdate = entity.state === 'off' && attrs.skipped_version && attrs.skipped_version === attrs.latest_version
         && attrs.installed_version !== attrs.latest_version;
-      if (!skippedUpdate && !['on', 'unavailable'].includes(entity.state)) continue;
       const entry = entries.get(entity.entity_id);
       const platform = entry?.platform;
       if (platform === 'marketplace' && entry.disabled_by) continue;
+      if (reviewed.has(entity.entity_id) && platform === 'marketplace' && entity.state === 'off'
+        && usable(attrs.installed_version) && attrs.installed_version === attrs.latest_version
+        && attrs.installed_version === currentRepositories.get(String(entry.unique_id))) {
+        currentMarketplaceEntities.push(entity.entity_id);
+      }
+      if (!skippedUpdate && !['on', 'unavailable'].includes(entity.state)) continue;
       if (platform === 'hassio' || (!sources.Registry && entity.entity_id.startsWith('update.home_assistant_'))) continue;
       if (entity.state === 'unavailable' && (!usable(attrs.latest_version) || attrs.installed_version === attrs.latest_version)) continue;
       const category = attrs.device_class === 'firmware' ? 'firmware'
@@ -325,7 +336,7 @@ export class SupervisorAdapter {
           ...(enableTarget && {enableTarget, marketplaceId: String(repository.id)})});
       }
     }
-    return {items, errors, marketplaceReady: Boolean(sources['Marketplace automation']),
+    return {items, errors, currentMarketplaceEntities, marketplaceReady: Boolean(sources['Marketplace automation']),
       timezone: sources.Supervisor?.timezone || 'UTC'};
   }
 

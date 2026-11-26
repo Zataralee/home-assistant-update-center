@@ -60,25 +60,60 @@ test('Marketplace review validates a whole selection, reports partial results, a
   const one = {...makeItem('marketplace', 'One', '1', '2', 'Marketplace device disabled'), enableTarget: 'device'};
   const two = {...makeItem('marketplace', 'Two', '1', '2', 'Update entity disabled in Home Assistant'), enableTarget: 'user'};
   const {adapter, queue} = setup(t, [one, two]);
+  const list = adapter.list;
+  let marketplaceReloading = false;
+  adapter.list = async () => {
+    const inventory = await list();
+    return marketplaceReloading ? {...inventory, items: [two]} : inventory;
+  };
   adapter.enableMarketplaceUpdate = async (item) => {
     adapter.actions.push(['enable', item.id]);
     if (item === two) throw new Error('Home Assistant refused the change');
     delete item.enableTarget;
     item.reason = 'Waiting for the Home Assistant update entity';
+    marketplaceReloading = true;
   };
   const selection = [one, two].map(({id, to, enableTarget}) => ({id, to, enableTarget}));
   await assert.rejects(queue.enableMarketplaceUpdates([selection[0], {...selection[1], to: '3'}]), /selection changed/);
   assert.deepEqual(adapter.actions, []);
   const results = await queue.enableMarketplaceUpdates(selection);
   assert.deepEqual(results.map(({status}) => status), ['loading', 'failed']);
-  assert.equal(queue.view().items.find(({id}) => id === one.id).verifyingEnable, true);
+  const loading = queue.view().items.find(({id}) => id === one.id);
+  assert.equal(loading.marketplaceReview.status, 'loading');
+  assert.equal(loading.reviewOnly, true);
+  assert.equal(loading.to, '2');
   assert.equal(queue.state.run, null);
+  queue.lastScanTime = Date.now() - 5000;
+  await queue.tick();
+  assert.equal(queue.view().items.find(({id}) => id === one.id).marketplaceReview.status, 'loading');
+  marketplaceReloading = false;
   one.reason = '';
+  one.nativeMarketplace = true;
   queue.lastScanTime = Date.now() - 5000;
   await queue.tick();
   assert.equal(queue.view().items[0].reason, '');
-  assert.equal(queue.view().items[0].verifyingEnable, undefined);
+  assert.equal(queue.view().items[0].marketplaceReview.status, 'ready');
   assert.deepEqual(adapter.actions, [['enable', one.id], ['enable', two.id]]);
+});
+
+test('opening requests one full check and defers it during an update run', async (t) => {
+  const {adapter, queue} = setup(t, []);
+  adapter.refresh = async () => {
+    adapter.actions.push('refresh');
+    return [];
+  };
+  queue.state.run = {phase: 'paused', items: []};
+  queue.requestScan();
+  queue.requestScan();
+  await queue.tick();
+  assert.equal(queue.view().scanRequested, true);
+  assert.deepEqual(adapter.actions, []);
+  queue.state.run = null;
+  await queue.tick();
+  await queue.tick();
+  assert.equal(queue.view().scanRequested, false);
+  assert.deepEqual(adapter.actions, ['refresh']);
+  assert.equal(queue.state.run, null);
 });
 
 test('priority, backup verification and an OS reboot persist across process instances', async (t) => {

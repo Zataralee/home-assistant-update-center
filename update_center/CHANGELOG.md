@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Automatically check for updates when Update Center opens.
+- Show Marketplace enable and verification progress on each row, even while Home Assistant reloads Marketplace. Show the result in both the queue and Needs attention.
+
 ## 0.1.4
 
 - Add a Review action on held and failed updates and a Needs attention view.

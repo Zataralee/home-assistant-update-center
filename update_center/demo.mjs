@@ -17,7 +17,7 @@ export class DemoAdapter {
   backups = new Map();
   items = new Map(sample.map(([id, name, category, from, to, reason, enableTarget]) => [id, {
     id, name, category, from, to, reason, enableTarget, key: id.split(':').at(-1),
-    version: from, pinnable: category === 'marketplace', restart: false, bootSlot: 'A',
+    version: from, nativeMarketplace: category === 'marketplace', pinnable: category === 'marketplace', restart: false, bootSlot: 'A',
   }]));
 
   async list() {

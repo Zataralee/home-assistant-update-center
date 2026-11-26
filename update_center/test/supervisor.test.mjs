@@ -121,6 +121,29 @@ test('enabling a Marketplace device checks its ownership, and entity enable touc
   ]);
 });
 
+test('Marketplace verification confirms up to date only when the entity and catalog agree', async () => {
+  const adapter = fixture();
+  const request = adapter.request;
+  const ws = adapter.ws;
+  const id = 'update.card';
+  let marketplaceLoaded = false;
+  adapter.request = async (path, ...args) => path === '/core/api/states'
+    ? [{entity_id: id, state: 'off', attributes: {installed_version: '2', latest_version: '2'}}]
+    : request(path, ...args);
+  adapter.ws = async (type, args) => {
+    if (type === 'config/entity_registry/list') return [{entity_id: id, platform: 'marketplace', unique_id: '1'}];
+    if (type === 'marketplace/repositories/list') {
+      if (!marketplaceLoaded) throw new EndpointError('Marketplace reloading', {code: 'not_loaded'});
+      return [{id: '1', installed: true, pending_upgrade: false, installed_version: '2', available_version: '2'}];
+    }
+    return ws(type, args);
+  };
+  assert.deepEqual((await adapter.list([id])).currentMarketplaceEntities, []);
+  marketplaceLoaded = true;
+  assert.deepEqual((await adapter.list([id])).currentMarketplaceEntities, [id]);
+  assert.deepEqual((await adapter.list()).currentMarketplaceEntities, []);
+});
+
 test('clear skip uses Home Assistant only for the confirmed release', async () => {
   const adapter = fixture();
   const calls = [];
