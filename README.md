@@ -4,6 +4,14 @@
 
 Update Center is an experimental Home Assistant OS app for Core 2026.11 and later. It discovers pending updates, plans a queue by priority, and runs it one item at a time. Its dashboard shows what is ready, what needs attention, and which completed updates have a recovery path. The repository and its container images must be public for the button above to work on a new Home Assistant installation.
 
+## Screenshots and user guide
+
+[Read the setup, settings, recovery, and troubleshooting guide](update_center/DOCS.md). Screenshots below show synthetic data from the local demo.
+
+![Update Center queue with demo updates](docs/screenshots/update-queue.png)
+
+[Schedule and rules screenshot](docs/screenshots/schedule-and-rules.png) · [In-app GitHub issue report screenshot](docs/screenshots/report-an-issue.png)
+
 ## Try the dashboard locally
 
 Run this from the repository root with Node.js 24.
