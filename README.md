@@ -2,7 +2,7 @@
 
 [![Add repository in My Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FZataralee%2Fhome-assistant-update-center)
 
-Update Center is an experimental Home Assistant OS app for Core 2026.11 and later. It discovers pending updates, plans a queue by priority, and runs it one item at a time. Its dashboard shows what is ready, what needs attention, and which completed updates have a recovery path. The repository and its container images must be public for the button above to work on a new Home Assistant installation.
+Update Center is an experimental Home Assistant OS app for Core 2026.11 and later. It discovers pending updates, plans a queue by priority, and runs it one item at a time. Its dashboard shows what is ready, what needs attention, and which completed updates have a recovery path.
 
 ## Screenshots and user guide
 
