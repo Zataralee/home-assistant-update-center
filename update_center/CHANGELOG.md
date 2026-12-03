@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-beta.3
+
+- Give installed apps and integrations their own automatic update timing. Choose a review countdown or a separate day and time in **Schedule & rules**.
+- Keep a rule for every release or return the item to the main schedule after one verified install.
+- Count down from when Update Center first detects the release. A newer release starts a new countdown. Countdown state survives restarts.
+- Keep due items in the existing priority queue with its backup and restart settings. Manual runs remain available, and scheduled updates stay off on fresh installs.
+
 ## 0.2.0-beta.2
 
 - Use **Ready for next run** to return to the planned queue. Use **Update now** to install one ready release.

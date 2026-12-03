@@ -259,6 +259,7 @@ export class SupervisorAdapter {
       entries.get(entity.entity_id)?.platform === 'hassio' && entity.attributes.skipped_version);
     const skippedByTitle = new Map(skipped.map((entity) => [entity.attributes.title, entity]));
     const items = [];
+    const timingTargets = new Map();
     for (const [category, source] of Object.entries({supervisor: 'Supervisor', core: 'Core', os: 'OS'})) {
       const data = sources[source];
       if (!data || !(data.update_available || data.version_pending)) continue;
@@ -276,6 +277,8 @@ export class SupervisorAdapter {
       }
     }
     for (const app of sources.Apps?.addons || []) {
+      const timingKey = `app:${app.slug}`;
+      timingTargets.set(timingKey, {key: timingKey, name: app.name, category: 'app'});
       if (!app.update_available) continue;
       const ownApp = app.slug === sources['This app']?.slug;
       const selfEntity = ownApp && registry.find((entry) => entry.platform === 'hassio'
@@ -291,6 +294,7 @@ export class SupervisorAdapter {
         reason || (ownApp && !selfEntity ? 'Enable this app’s Home Assistant update entity' : ''),
         skippedUpdate?.entity_id);
       if (ownApp && sources['This app'].repository !== 'local') Object.assign(item, {ownApp, selfEntity});
+      item.timingKey = timingKey;
       items.push(item);
     }
     for (const entity of sources.Entities || []) {
@@ -300,6 +304,15 @@ export class SupervisorAdapter {
         && attrs.installed_version !== attrs.latest_version;
       const entry = entries.get(entity.entity_id);
       const platform = entry?.platform;
+      if (platform === 'hassio' || (!sources.Registry && entity.entity_id.startsWith('update.home_assistant_'))) continue;
+      const category = attrs.device_class === 'firmware' ? 'firmware'
+        : ['marketplace', 'hacs'].includes(platform) ? 'marketplace' : 'integration';
+      const supported = installable(attrs) && usable(attrs.latest_version) && usable(attrs.installed_version);
+      const name = attrs.title || attrs.friendly_name || entity.entity_id;
+      const timingKey = category === 'firmware' || !supported ? undefined
+        : platform === 'marketplace' && entry.unique_id ? `marketplace:${entry.unique_id}`
+        : `integration:${entry?.id || entity.entity_id}`;
+      if (timingKey) timingTargets.set(timingKey, {key: timingKey, name, category});
       if (platform === 'marketplace' && entry.disabled_by) continue;
       if (reviewed.has(entity.entity_id) && platform === 'marketplace' && entity.state === 'off'
         && usable(attrs.installed_version) && attrs.installed_version === attrs.latest_version
@@ -307,18 +320,14 @@ export class SupervisorAdapter {
         currentMarketplaceEntities.push(entity.entity_id);
       }
       if (!skippedUpdate && !['on', 'unavailable'].includes(entity.state)) continue;
-      if (platform === 'hassio' || (!sources.Registry && entity.entity_id.startsWith('update.home_assistant_'))) continue;
       if (entity.state === 'unavailable' && (!usable(attrs.latest_version) || attrs.installed_version === attrs.latest_version)) continue;
-      const category = attrs.device_class === 'firmware' ? 'firmware'
-        : ['marketplace', 'hacs'].includes(platform) ? 'marketplace' : 'integration';
-      const supported = installable(attrs) && usable(attrs.latest_version) && usable(attrs.installed_version);
       const reason = entity.state === 'unavailable' ? 'Update source unavailable'
         : skippedUpdate ? 'Skipped in Home Assistant'
         : !supported ? 'Install through the device or integration'
         : platform === 'marketplace' && !sources['Marketplace automation'] ? 'Enable Marketplace automation'
         : attrs.auto_update ? 'Managed by the device or integration' : '';
-      items.push({id: entity.entity_id, key: entity.entity_id, name: attrs.title || attrs.friendly_name || entity.entity_id,
-        category, from: attrs.installed_version || 'Unknown', to: attrs.latest_version || 'Unknown',
+      items.push({id: entity.entity_id, key: entity.entity_id, name,
+        category, timingKey, from: attrs.installed_version || 'Unknown', to: attrs.latest_version || 'Unknown',
         pinnable: pinnable(attrs), reason, nativeMarketplace: platform === 'marketplace',
         ...(skippedUpdate && {skippedEntity: entity.entity_id})});
     }
@@ -330,7 +339,12 @@ export class SupervisorAdapter {
         .map((entry) => [String(entry.unique_id), entry]));
       for (const repository of sources.Marketplace) {
         const {installed_version: from, available_version: to} = repository;
-        if (!repository.installed || !repository.pending_upgrade || !usable(from) || !usable(to) || from === to) continue;
+        if (!repository.installed) continue;
+        const timingKey = `marketplace:${repository.id}`;
+        if (!timingTargets.has(timingKey)) {
+          timingTargets.set(timingKey, {key: timingKey, name: repository.name, category: 'marketplace'});
+        }
+        if (!repository.pending_upgrade || !usable(from) || !usable(to) || from === to) continue;
         const entry = marketplaceEntries.get(String(repository.id));
         const id = entry?.entity_id || `marketplace:${repository.id}`;
         if (listed.has(id)) continue;
@@ -343,12 +357,13 @@ export class SupervisorAdapter {
           : state?.attributes.skipped_version === to ? 'Skipped in Home Assistant'
           : state?.state === 'unavailable' && usable(state.attributes.latest_version) ? 'Update source unavailable'
           : 'Waiting for the Home Assistant update entity';
-        items.push({id, key: id, name: repository.name, category: 'marketplace', from, to, reason,
+        items.push({id, key: id, name: repository.name, category: 'marketplace', timingKey, from, to, reason,
           ...(reason === 'Skipped in Home Assistant' && {skippedEntity: id}),
           ...(enableTarget && {enableTarget, marketplaceId: String(repository.id)})});
       }
     }
-    return {items, errors, currentMarketplaceEntities, marketplaceReady: Boolean(sources['Marketplace automation']),
+    return {items, timingTargets: [...timingTargets.values()], errors, currentMarketplaceEntities,
+      marketplaceReady: Boolean(sources['Marketplace automation']),
       timezone: sources.Supervisor?.timezone || 'UTC'};
   }
 

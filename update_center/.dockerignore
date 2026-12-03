@@ -6,5 +6,6 @@
 !queue.mjs
 !demo.mjs
 !support.mjs
+!timing.mjs
 !web/
 !web/**

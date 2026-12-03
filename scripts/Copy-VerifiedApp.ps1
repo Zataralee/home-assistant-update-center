@@ -1,5 +1,9 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$AppsShare)
+param(
+    [Parameter(Mandatory)][string]$AppsShare,
+    [string]$GitBranch = 'main',
+    [switch]$LocalBuild
+)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -13,11 +17,13 @@ if (-not $destinationPrefix.StartsWith($sharePrefix, [StringComparison]::Ordinal
 
 $localCommit = git -C $repoRoot rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the local Git revision.' }
-$remoteRef = git -C $repoRoot ls-remote --exit-code origin refs/heads/main
-if ($LASTEXITCODE -ne 0) { throw 'Could not verify the GitHub main branch.' }
+git -C $repoRoot check-ref-format "refs/heads/$GitBranch"
+if ($LASTEXITCODE -ne 0) { throw 'Specify a valid branch name.' }
+$remoteRef = git -C $repoRoot ls-remote --exit-code origin "refs/heads/$GitBranch"
+if ($LASTEXITCODE -ne 0) { throw 'Could not verify the GitHub branch.' }
 $remoteCommit = ($remoteRef -split '\s+')[0]
 if ($localCommit -ne $remoteCommit) {
-    throw 'Deploy from the same commit as GitHub main. Push and verify the changes first.'
+    throw 'Deploy from the same commit as the remote branch. Push and verify the changes first.'
 }
 
 $archive = Join-Path ([IO.Path]::GetTempPath()) ('update-center-' + [Guid]::NewGuid().ToString('N') + '.zip')
@@ -43,6 +49,11 @@ try {
                 if ((Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash -ne $expected) {
                     throw "Checksum mismatch for $($entry.FullName)."
                 }
+                if ($LocalBuild -and $entry.FullName -eq 'config.yaml') {
+                    $manifest = [IO.File]::ReadAllText($temporary)
+                    $manifest = [regex]::Replace($manifest, '(?m)^image:[^\r\n]*\r?\n', '')
+                    [IO.File]::WriteAllText($temporary, $manifest, [Text.UTF8Encoding]::new($false))
+                }
                 [IO.File]::Move($temporary, $file, $true)
                 $copied++
             } finally {
@@ -50,7 +61,7 @@ try {
             }
         }
     } finally { $zip.Dispose() }
-    [pscustomobject]@{Commit = $remoteCommit; FilesVerified = $copied; AppDirectory = $destination}
+    [pscustomobject]@{Commit = $remoteCommit; Branch = $GitBranch; FilesVerified = $copied; LocalBuild = $LocalBuild.IsPresent; AppDirectory = $destination}
 } finally {
     if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
 }

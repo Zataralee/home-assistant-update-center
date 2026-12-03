@@ -6,6 +6,7 @@ const sample = [
   ['core:core', 'Home Assistant Core', 'core', '2026.11.2', '2026.11.3'],
   ['update.card_mod', 'card-mod', 'marketplace', '4.2.0', '4.2.1', 'Marketplace device disabled', 'device'],
   ['update.spook', 'Spook', 'marketplace', '4.3.0', '4.4.0', 'Marketplace device disabled', 'device'],
+  ['update.nest_legacy', 'Nest Legacy', 'marketplace', 'v0.8.7', 'v0.9.0'],
   ['update.mini_graph_card', 'Mini Graph Card', 'marketplace', '0.13.0', '0.13.1', 'Marketplace device disabled', 'device'],
   ['update.kitchen_led', 'Kitchen LED controller', 'firmware', '0.15.1', '0.15.2'],
   ['os:os', 'Home Assistant OS', 'os', '18.2', '18.3'],
@@ -17,12 +18,16 @@ export class DemoAdapter {
   backups = new Map();
   items = new Map(sample.map(([id, name, category, from, to, reason, enableTarget]) => [id, {
     id, name, category, from, to, reason, enableTarget, key: id.split(':').at(-1),
+    ...(['app', 'marketplace'].includes(category) && {timingKey: category === 'app' ? id : 'marketplace:' + id}),
     version: from, nativeMarketplace: category === 'marketplace', pinnable: category === 'marketplace', restart: false, bootSlot: 'A',
   }]));
 
   async list() {
     return {items: [...this.items.values()].filter((item) => item.pending || item.version !== item.to)
-      .map((item) => ({...item, from: item.version})), errors: [], timezone: 'America/Los_Angeles', marketplaceReady: true};
+      .map((item) => ({...item, from: item.version})),
+      timingTargets: [...this.items.values()].filter(({timingKey}) => timingKey)
+        .map(({timingKey, name, category}) => ({key: timingKey, name, category})),
+      errors: [], timezone: 'America/Los_Angeles', marketplaceReady: true};
   }
 
   async refresh() { return []; }

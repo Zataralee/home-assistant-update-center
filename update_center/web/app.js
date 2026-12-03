@@ -24,6 +24,10 @@ let viewRevision = 0;
 let settingsOptions;
 let settingsOptionsRequest;
 let notificationTargetDraft = '';
+let timingDraft = {};
+let timingKey = null;
+let timingRevision;
+let timingListSignature;
 let attentionOpen = false;
 let reviewedUpdate = null;
 const selectedUpdates = new Set();
@@ -33,6 +37,11 @@ const backupLocation = $('[name="backupLocation"]');
 const backupEnabled = $('[name="backup"]');
 const notificationAction = $('[name="notifyAction"]');
 const notificationTarget = $('[name="notifyTarget"]');
+const timingControls = Object.fromEntries(['mode', 'day', 'time', 'days', 'scope']
+  .map((key) => [key, $('#timing-' + key)]));
+const fullDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+timingControls.day.append(new Option('Every day', 'daily'),
+  ...fullDays.map((day, index) => new Option(day, index)));
 
 function node(tag, text, css) {
   const element = document.createElement(tag);
@@ -305,6 +314,15 @@ function buildRow(item, position, active) {
   const statusCell = node('td');
   statusCell.append(badge(...updateStatus(item)));
   if (item.detail) statusCell.append(node('p', item.detail, 'row-note'));
+  if (!active && !item.reason && item.automaticTiming) {
+    const timing = item.automaticTiming;
+    const rule = view.settings.itemRules[item.timingKey];
+    const note = timing.attempted ? 'Already queued under this timing rule'
+      : timing.slot ? 'Eligible under individual timing'
+      : timing.mode === 'countdown' && timing.readyAt !== null ? 'Review until ' + formatTime(timing.readyAt)
+      : timingSummary(rule);
+    statusCell.append(node('p', note, 'row-note'));
+  }
   const controls = node('td');
   if (active && ['queued', 'failed'].includes(item.status)) {
     const skip = button('Skip', () => action('skip', {id: item.id}, 'Update skipped for this run.'));
@@ -624,8 +642,115 @@ function populateSettings() {
   }));
   ordering = [...settings.priority];
   renderPriority(new Set(settings.included));
+  loadTimingDraft();
   notificationTargetDraft = settings.notifyAction === genericNotification ? settings.notifyTarget : '';
   renderBackupAlertOptions(settings.backupLocation, settings.notifyAction);
+}
+
+function timingSummary(rule) {
+  if (!rule) return 'Main schedule';
+  if (rule.mode === 'countdown') return rule.days + '-day countdown';
+  return (rule.day === null ? 'Every day' : fullDays[rule.day]) + ' at ' + rule.time;
+}
+
+function loadTimingDraft() {
+  timingDraft = structuredClone(view.settings.itemRules || {});
+  timingRevision = view.timingRevision;
+  selectTiming(timingDraft[timingKey] ? timingKey : Object.keys(timingDraft)[0] || null);
+}
+
+function selectTiming(key) {
+  timingKey = key;
+  const rule = timingDraft[key];
+  if (rule) {
+    timingControls.mode.value = rule.mode;
+    timingControls.days.value = rule.days || 3;
+    timingControls.day.value = rule.day ?? 'daily';
+    timingControls.time.value = rule.time || '04:00';
+    timingControls.scope.value = rule.scope;
+  }
+  renderTiming();
+}
+
+function timingPreview(rule) {
+  const pending = view.items.find((item) => item.timingKey === timingKey && !item.reviewOnly);
+  if (!pending) return 'This rule will apply when an update is available.';
+  if (pending.reason) return pending.to + ' · ' + pending.reason + '.';
+  const timing = pending.automaticTiming;
+  const sameRule = JSON.stringify(rule) === JSON.stringify(view.settings.itemRules[timingKey]);
+  if (timing?.attempted && sameRule) return pending.to + ' was already queued under this timing rule.';
+  if (rule.mode === 'schedule') return pending.to + ' · ' + timingSummary(rule)
+    + ' (' + (view.settings.timezone || view.timezone || 'UTC') + ').';
+  if (!Number.isFinite(pending.firstSeen)) return 'The countdown starts when the release is detected.';
+  const end = pending.firstSeen + rule.days * 86_400_000;
+  return 'Detected ' + formatTime(pending.firstSeen) + ' · ' + (end <= Date.now()
+    ? 'Review time complete.' : 'Review until ' + formatTime(end) + '.');
+}
+
+function renderTiming() {
+  const targets = new Map((view.timingTargets || []).map((target) => [target.key, target]));
+  for (const [key, {name}] of Object.entries(timingDraft)) {
+    if (!targets.has(key)) targets.set(key, {key, name, category: key.split(':')[0], unavailable: true});
+  }
+  const search = $('#timing-filter').value.trim().toLowerCase();
+  const shown = [...targets.values()].filter(({name, category}) =>
+    (name + ' ' + (view.categories[category] || '')).toLowerCase().includes(search))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const signature = JSON.stringify([shown, timingDraft, timingKey]);
+  if (signature !== timingListSignature) {
+    timingListSignature = signature;
+    const list = $('#timing-items');
+    const focus = document.activeElement?.dataset.timingFocus;
+    list.replaceChildren(...shown.map(({key, name, category, unavailable}) => {
+      const row = node('div', undefined, 'timing-row');
+      const label = node('label');
+      const check = node('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(timingDraft[key]);
+      check.dataset.timingFocus = 'check-' + key;
+      check.setAttribute('aria-label', 'Separate timing for ' + name);
+      check.addEventListener('change', () => {
+        if (check.checked) {
+          timingDraft[key] = {name, scope: 'once', mode: 'countdown', days: 3};
+          selectTiming(key);
+        } else {
+          delete timingDraft[key];
+          selectTiming(timingKey === key ? Object.keys(timingDraft)[0] || null : timingKey);
+        }
+      });
+      const text = node('span');
+      text.append(node('strong', name), node('small', (unavailable ? 'Unavailable' : view.categories[category])
+        + ' · ' + timingSummary(timingDraft[key])));
+      label.append(check, text);
+      row.append(label);
+      if (timingDraft[key]) {
+        const edit = button('Edit', () => selectTiming(key));
+        edit.dataset.timingFocus = 'edit-' + key;
+        edit.setAttribute('aria-label', 'Edit timing for ' + name);
+        edit.setAttribute('aria-controls', 'timing-editor');
+        edit.setAttribute('aria-pressed', String(timingKey === key));
+        row.append(edit);
+      }
+      return row;
+    }));
+    if (focus) [...list.querySelectorAll('[data-timing-focus]')].find((el) => el.dataset.timingFocus === focus)?.focus();
+  }
+  const empty = $('#timing-empty');
+  empty.hidden = shown.length > 0;
+  empty.textContent = search ? 'No matching items.' : view.scanned
+    ? 'No installed apps or integrations with update sources were found.' : 'Looking for apps and integrations…';
+  const rule = timingDraft[timingKey];
+  const countdown = rule?.mode === 'countdown';
+  $('#timing-item-title').textContent = rule?.name || 'Timing rule';
+  $('#timing-prompt').hidden = Boolean(rule);
+  $('#timing-fields').hidden = !rule;
+  $('#timing-countdown').hidden = !countdown;
+  $('#timing-schedule').hidden = countdown;
+  for (const key of ['mode', 'scope']) timingControls[key].disabled = !rule;
+  timingControls.days.disabled = !countdown;
+  for (const key of ['day', 'time']) timingControls[key].disabled = !rule || countdown;
+  const preview = rule ? timingPreview(rule) : '';
+  if ($('#timing-preview').textContent !== preview) $('#timing-preview').textContent = preview;
 }
 
 function recoveryText(item) {
@@ -730,6 +855,10 @@ function renderSettingsButtons() {
 function render() {
   $('#demo').hidden = !view.demo;
   if (page === 'queue') renderQueue();
+  if (page === 'schedule') {
+    if (!dirty && timingRevision !== view.timingRevision) loadTimingDraft();
+    else renderTiming();
+  }
   if (page === 'history') renderHistory();
   if (page === 'support') renderSupport();
   renderSettingsButtons();
@@ -815,12 +944,29 @@ $('#review-selected').addEventListener('click', () => {
 });
 $('#settings').addEventListener('input', (event) => {
   if (!view) return;
+  if (event.target === $('#timing-filter')) {
+    renderTiming();
+    return;
+  }
   dirty = true;
   if (event.target === backupEnabled) renderBackupLocation();
   if (event.target === notificationAction) renderNotificationTarget();
   if (event.target === notificationTarget) notificationTargetDraft = notificationTarget.value;
   renderSettingsButtons();
 });
+$('#timing-filter').addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
+for (const input of Object.values(timingControls)) {
+  input.addEventListener('input', () => {
+    const rule = timingDraft[timingKey];
+    if (!rule || !input.checkValidity()) return;
+    const {mode, scope, day, time, days} = timingControls;
+    const common = {name: rule.name, scope: scope.value, mode: mode.value};
+    timingDraft[timingKey] = mode.value === 'countdown'
+      ? {...common, days: days.valueAsNumber}
+      : {...common, day: day.value === 'daily' ? null : Number(day.value), time: time.value};
+    renderTiming();
+  });
+}
 $('#settings').addEventListener('submit', (event) => {
   event.preventDefault();
   if (!view || !event.currentTarget.reportValidity()) return;
@@ -828,11 +974,12 @@ $('#settings').addEventListener('submit', (event) => {
   const notifyAction = notificationAction.value;
   const notifyTarget = notifyAction === genericNotification ? notificationTarget.value
     : notifyAction && notifyAction === view.settings.notifyAction ? view.settings.notifyTarget : '';
-  action('settings', {settings: {
+  action('settings', {timingRevision, settings: {
     enabled: form.has('enabled'), backup: form.has('backup'), restartAfterEach: form.has('restartAfterEach'),
     days: form.getAll('day').map(Number), time: form.get('time'), timezone: form.get('timezone').trim(),
     notifyAction, notifyTarget, backupLocation: backupLocation.value, priority: ordering,
     shareDiagnostics: view.settings.shareDiagnostics,
+    itemRules: timingDraft,
     included: form.getAll('category'), excluded: form.get('excluded').split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
   }}, 'Settings saved.');
 });

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { itemTiming, normalizeItemRules, scheduleSlot, validTime } from './timing.mjs';
+
+export { scheduleSlot } from './timing.mjs';
 
 export const categories = {
   supervisor: 'Supervisor',
@@ -20,6 +23,7 @@ export const defaults = {
   priority: Object.keys(categories),
   included: Object.keys(categories),
   excluded: [],
+  itemRules: {},
   backup: true,
   backupLocation: '',
   restartAfterEach: true,
@@ -41,7 +45,7 @@ function validateSettings(settings) {
     || typeof result.shareDiagnostics !== 'boolean'
     || !Array.isArray(result.days) || !result.days.length
     || result.days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
-    || typeof result.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(result.time)
+    || !validTime(result.time)
     || typeof result.timezone !== 'string'
     || !Array.isArray(result.priority) || result.priority.length !== Object.keys(categories).length
     || new Set(result.priority).size !== result.priority.length || !result.priority.every(validCategory)
@@ -62,24 +66,9 @@ function validateSettings(settings) {
   } catch {
     throw new Conflict('Use a time zone such as America/Los_Angeles.');
   }
+  result.itemRules = normalizeItemRules(result.itemRules);
+  if (!result.itemRules) throw new Conflict('Check the review days, start time, and scope of each individual timing rule.');
   return result;
-}
-
-function dateParts(now, timezone) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short',
-  }).formatToParts(now);
-  return Object.fromEntries(parts.map(({type, value}) => [type, value]));
-}
-
-export function scheduleSlot(now, settings, detectedTimezone) {
-  const parts = dateParts(now, settings.timezone || detectedTimezone);
-  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday);
-  if (settings.days.includes(weekday) && `${parts.hour}:${parts.minute}` >= settings.time) {
-    return `${parts.year}-${parts.month}-${parts.day}`;
-  }
-  return null;
 }
 
 export function orderUpdates(items, settings, held = {}) {
@@ -128,16 +117,22 @@ const enableInProgress = (review) => ['enabling', 'loading'].includes(review.sta
 const restartAfterInstall = (run, item) => run.restartAfterEach === true && !['core', 'os'].includes(item.category);
 
 export class UpdateQueue {
-  constructor(adapter, path, {timeout = 30 * 60_000} = {}) {
+  constructor(adapter, path, {timeout = 30 * 60_000, clock = () => new Date()} = {}) {
     this.adapter = adapter;
     this.path = path;
     this.timeout = timeout;
+    this.clock = clock;
     this.state = readJournal(path);
-    this.inventory = {items: [], timezone: '', scanned: null, errors: []};
+    this.state.releaseSeen ??= {};
+    this.state.itemAttempts ??= {};
+    this.state.timingRevision ??= 0;
+    this.inventory = {items: [], timingTargets: [], timezone: '', scanned: null, errors: []};
     this.locked = false;
     this.lastScanTime = 0;
     this.scanRequested = false;
     this.marketplaceReviews = new Map();
+    this.nextAutoCheck = 0;
+    this.lastAutoError = '';
   }
 
   save() {
@@ -145,8 +140,14 @@ export class UpdateQueue {
   }
 
   view() {
-    const items = new Map(orderUpdates(this.inventory.items, this.state.settings, this.state.held)
-      .map((item) => [item.id, item]));
+    const now = this.clock();
+    const items = new Map(orderUpdates(this.inventory.items, this.state.settings, this.state.held).map((item) => {
+      const {timingKey} = item;
+      const timing = this.timingFor(item, now);
+      return [item.id, {...item,
+        ...(timingKey && {firstSeen: this.state.releaseSeen[timingKey]?.firstSeen}),
+        ...(timing && {automaticTiming: timing})}];
+    }));
     for (const [id, review] of this.marketplaceReviews) {
       const item = items.get(id);
       const progress = enableInProgress(review);
@@ -162,8 +163,9 @@ export class UpdateQueue {
         },
       });
     }
+    const {releaseSeen, itemAttempts, ...state} = this.state;
     return {
-      ...this.state, ...this.inventory, demo: Boolean(this.adapter.demo),
+      ...state, ...this.inventory, demo: Boolean(this.adapter.demo),
       scanRequested: this.scanRequested,
       items: [...items.values()],
     };
@@ -183,8 +185,17 @@ export class UpdateQueue {
     const refreshErrors = refresh ? await this.adapter.refresh() : [];
     const verifying = [...this.marketplaceReviews].filter(([, review]) => review.status === 'loading').map(([id]) => id);
     const {currentMarketplaceEntities = [], ...data} = await this.adapter.list(verifying);
-    this.inventory = {...data, scanned: at(), errors: [...refreshErrors, ...data.errors]};
-    this.lastScanTime = Date.now();
+    const detected = this.clock();
+    this.inventory = {timingTargets: [], ...data, scanned: detected.toISOString(), errors: [...refreshErrors, ...data.errors]};
+    this.lastScanTime = detected.getTime();
+    let observed = false;
+    for (const {timingKey, from, to} of data.items) {
+      if (timingKey && to && to !== 'Unknown' && from !== to && this.state.releaseSeen[timingKey]?.version !== to) {
+        this.state.releaseSeen[timingKey] = {version: to, firstSeen: this.lastScanTime};
+        observed = true;
+      }
+    }
+    if (observed) this.save();
     const selfUpdate = data.items.find((item) => item.ownApp && item.reason !== 'App source unavailable'
       && item.to !== 'Unknown' && item.from !== item.to);
     if (selfUpdate && this.state.lastOwnUpdateNotice !== selfUpdate.to) {
@@ -272,8 +283,19 @@ export class UpdateQueue {
     await this.scan();
   }
 
-  settings(input) {
-    this.state.settings = validateSettings(input);
+  settings(input, revision) {
+    if (revision !== undefined && revision !== this.state.timingRevision) {
+      throw new Conflict('An individual timing rule changed while you were editing. Reload Update Center before editing it again.');
+    }
+    const settings = validateSettings(input);
+    if (!Object.hasOwn(input, 'itemRules')) settings.itemRules = this.state.settings.itemRules;
+    if (JSON.stringify(settings.itemRules) !== JSON.stringify(this.state.settings.itemRules)) {
+      for (const key of Object.keys(this.state.itemAttempts)) {
+        if (!settings.itemRules[key]) delete this.state.itemAttempts[key];
+      }
+      this.state.timingRevision++;
+    }
+    this.state.settings = settings;
     this.save();
   }
 
@@ -283,17 +305,31 @@ export class UpdateQueue {
     this.save();
   }
 
-  async start(source, slot = null, selection = null) {
+  timingFor(item, now) {
+    const {timingKey} = item;
+    const {settings, releaseSeen, itemAttempts} = this.state;
+    const rule = settings.itemRules[timingKey];
+    return rule && itemTiming(item, rule, releaseSeen[timingKey], itemAttempts[timingKey], now,
+      settings.timezone || this.inventory.timezone);
+  }
+
+  plan(slot, automatic, selection) {
+    return orderUpdates(this.inventory.items, this.state.settings, this.state.held)
+      .filter((item) => !item.reason && (selection
+        ? item.id === selection.id && item.from === selection.from && item.to === selection.to
+        : !automatic || (this.state.settings.itemRules[item.timingKey]
+          ? Boolean(this.timingFor(item, automatic)?.slot) : Boolean(slot))));
+  }
+
+  async start(source, slot = null, selection = null, automatic = null) {
     if (this.state.run) throw new Conflict('Finish or cancel the current run first.');
-    await this.scan(!selection);
+    await this.scan(!selection && (!automatic || Boolean(slot)));
     if (!this.inventory.scanned || this.inventory.errors.some((error) => error.blocking)) {
       throw new Error('Update discovery is incomplete. Check the source errors and try again.');
     }
     const settings = this.state.settings;
-    const items = orderUpdates(this.inventory.items, settings, this.state.held)
-      .filter((item) => !item.reason && (!selection
-        || (item.id === selection.id && item.from === selection.from && item.to === selection.to)))
-      .map((item) => ({...item, status: 'queued'}));
+    const plannedAt = automatic && this.clock();
+    const items = this.plan(slot, plannedAt, selection).map((item) => ({...item, status: 'queued'}));
     if (selection && !items.length) {
       throw new Conflict('This update changed or is no longer ready. Review the current queue before trying again.');
     }
@@ -301,6 +337,12 @@ export class UpdateQueue {
     if (items.length) {
       this.state.run = {id: randomUUID(), source, started: at(), phase: 'running',
         backup: settings.backup, location: settings.backupLocation, restartAfterEach: settings.restartAfterEach, items};
+      if (automatic) {
+        for (const item of items) {
+          const timing = this.timingFor(item, plannedAt);
+          if (timing?.slot) this.state.itemAttempts[item.timingKey] = {mode: timing.mode, slot: timing.slot};
+        }
+      }
     }
     this.save();
     if (this.inventory.errors.length) {
@@ -417,6 +459,10 @@ export class UpdateQueue {
     delete item.stage;
     if (status === 'done' && run.operation === 'rollback') {
       this.state.held[item.id] = item.from;
+    } else if (status === 'done' && this.state.settings.itemRules[item.timingKey]?.scope === 'once') {
+      delete this.state.settings.itemRules[item.timingKey];
+      delete this.state.itemAttempts[item.timingKey];
+      this.state.timingRevision++;
     }
     this.record(run, item, status, step);
     this.save();
@@ -650,7 +696,8 @@ export class UpdateQueue {
     await this.exclusive(async () => {
       if (this.state.run) await this.advance();
       else {
-        const now = Date.now();
+        const date = this.clock();
+        const now = date.getTime();
         for (const [id, review] of this.marketplaceReviews) {
           if (review.expiresAt <= now) this.marketplaceReviews.delete(id);
         }
@@ -663,14 +710,18 @@ export class UpdateQueue {
           await this.scan();
         }
         const {settings, lastSlot} = this.state;
-        const slot = settings.enabled && scheduleSlot(new Date(), settings, this.inventory.timezone);
-        if (slot && slot !== lastSlot) {
+        const window = settings.enabled && scheduleSlot(date, settings, this.inventory.timezone);
+        const slot = window !== lastSlot ? window : null;
+        if (settings.enabled && now >= this.nextAutoCheck && (slot || this.plan(null, date, null).length)) {
           try {
-            await this.start('Schedule', slot);
+            await this.start('Schedule', slot, null, date);
+            this.lastAutoError = '';
           } catch (error) {
-            if (error.transient) return;
-            this.state.lastSlot = slot;
-            await this.alert(`Scheduled updates could not start. ${jobError(error)}`);
+            this.nextAutoCheck = now + 60_000;
+            if (!error.transient && jobError(error) !== this.lastAutoError) {
+              this.lastAutoError = jobError(error);
+              await this.alert(`Scheduled updates could not start. ${this.lastAutoError}`);
+            }
           }
         }
       }

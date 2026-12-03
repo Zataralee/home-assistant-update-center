@@ -5,7 +5,7 @@ LABEL io.hass.type="addon" \
       org.opencontainers.image.version="${BUILD_VERSION}" \
       org.opencontainers.image.source="https://github.com/Zataralee/home-assistant-update-center"
 WORKDIR /opt/update-center
-COPY package.json server.mjs supervisor.mjs queue.mjs demo.mjs support.mjs ./
+COPY package.json server.mjs supervisor.mjs queue.mjs demo.mjs support.mjs timing.mjs ./
 COPY web ./web
 ENV NODE_ENV=production
 ENV UPDATE_CENTER_DATA=/data

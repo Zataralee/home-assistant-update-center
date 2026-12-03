@@ -81,7 +81,7 @@ const actions = {
   skip: ({id}) => queue.skip(id),
   retry: ({id}) => queue.retry(id),
   release: ({id}) => queue.release(id),
-  settings: ({settings}) => queue.settings(settings),
+  settings: ({settings, timingRevision}) => queue.settings(settings, timingRevision),
   'diagnostic-sharing': ({enabled}) => queue.setSharing(enabled),
   'configure-marketplace': async () => {
     await adapter.configureMarketplace();

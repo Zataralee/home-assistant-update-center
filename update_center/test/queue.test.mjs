@@ -8,7 +8,7 @@ import { UpdateQueue, categories, defaults, scheduleSlot } from '../queue.mjs';
 const makeItem = (category, name, from = '1', to = '2', reason = '') =>
   ({id: `${category}:${name}`, key: category, category, name, from, to, reason});
 
-function setup(t, items) {
+function setup(t, items, options) {
   const folder = mkdtempSync(join(tmpdir(), 'update-center-test-'));
   const path = join(folder, 'journal.json');
   t.after(() => {
@@ -52,12 +52,96 @@ function setup(t, items) {
     },
     async notify(alert) { this.actions.push(['notification', alert.message]); },
   };
-  return {adapter, queue: new UpdateQueue(adapter, path), path};
+  return {adapter, queue: new UpdateQueue(adapter, path, options), path};
 }
 
 async function drain(queue) {
   for (let step = 0; step < 50 && queue.state.run?.phase === 'running'; step++) await queue.advance();
 }
+
+test('individual countdowns and windows run independently of the main schedule', async (t) => {
+  const main = makeItem('app', 'Main');
+  const daily = {...makeItem('app', 'Daily'), timingKey: 'app:daily'};
+  const nest = {...makeItem('marketplace', 'Nest', '1', '2'), timingKey: 'marketplace:1'};
+  const options = {clock: () => new Date(now)};
+  let now = '2026-12-03T01:00:00Z';
+  const {adapter, queue, path} = setup(t, [main, daily, nest], options);
+  queue.settings({...defaults, enabled: true, days: [4], time: '03:00', timezone: 'UTC', restartAfterEach: false,
+    itemRules: {
+      [daily.timingKey]: {name: daily.name, scope: 'once', mode: 'schedule', day: null, time: '05:00'},
+      [nest.timingKey]: {name: nest.name, scope: 'repeat', mode: 'countdown', days: 1},
+    }});
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  now = '2026-12-03T03:00:00Z';
+  await queue.tick();
+  assert.deepEqual(queue.state.run.items.map(({id}) => id), [main.id]);
+  await drain(queue);
+  now = '2026-12-03T05:00:00Z';
+  await queue.tick();
+  assert.deepEqual(queue.state.run.items.map(({id}) => id), [daily.id]);
+  await drain(queue);
+  assert.equal(queue.state.settings.itemRules[daily.timingKey], undefined);
+  const restarted = new UpdateQueue(adapter, path, options);
+  now = '2026-12-04T01:00:00Z';
+  await restarted.tick();
+  assert.deepEqual(restarted.state.run.items.map(({id}) => id), [nest.id]);
+  await drain(restarted);
+  assert.equal(restarted.state.settings.itemRules[nest.timingKey].scope, 'repeat');
+  assert.deepEqual(adapter.actions.filter(([step]) => step === 'install'),
+    [['install', main.id], ['install', daily.id], ['install', nest.id]]);
+});
+
+test('countdowns reset for a changed release and a canceled run is not immediately queued again', async (t) => {
+  const item = {...makeItem('marketplace', 'Nest', '1', '2'), timingKey: 'marketplace:1'};
+  let now = '2026-12-03T00:00:00Z';
+  const {queue, adapter, path} = setup(t, [item], {clock: () => new Date(now)});
+  const settings = {...defaults, days: [6], timezone: 'UTC', restartAfterEach: false, itemRules: {
+    [item.timingKey]: {name: item.name, scope: 'once', mode: 'countdown', days: 1},
+  }};
+  queue.settings(settings);
+  await queue.tick();
+  assert.equal(queue.view().items[0].automaticTiming.readyAt, Date.parse('2026-12-04T00:00:00Z'));
+  now = '2026-12-03T12:00:00Z';
+  item.to = '3';
+  adapter.values.get(item.id).latest = '3';
+  await queue.scan();
+  now = '2026-12-04T11:59:00Z';
+  queue.settings({...settings, enabled: true});
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  now = '2026-12-04T12:00:00Z';
+  await queue.tick();
+  assert.equal(queue.state.run.items[0].to, '3');
+  queue.cancel();
+  await queue.advance();
+  const restarted = new UpdateQueue(adapter, path, {clock: () => new Date(now)});
+  await restarted.tick();
+  assert.equal(restarted.state.run, null);
+  assert(restarted.state.settings.itemRules[item.timingKey]);
+  assert.equal(restarted.view().items[0].automaticTiming.attempted, true);
+});
+
+test('a custom window groups all due items and honors holds and the master switch', async (t) => {
+  const due = {...makeItem('app', 'Due'), timingKey: 'app:due'};
+  const held = {...makeItem('integration', 'Held', '1', '2', 'Not available'), timingKey: 'integration:held'};
+  const matching = {...makeItem('integration', 'Matching'), timingKey: 'integration:matching'};
+  const {queue, adapter} = setup(t, [due, held, matching], {clock: () => new Date('2026-12-06T13:00:00Z')});
+  const itemRules = Object.fromEntries([due, held, matching].map((item) => [item.timingKey,
+    {name: item.name, scope: 'repeat', mode: 'schedule', day: 0, time: '04:00'}]));
+  queue.settings({...defaults, days: [1], time: '03:00', itemRules});
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  queue.settings({...defaults, enabled: true, days: [1], time: '03:00', itemRules});
+  await queue.tick();
+  assert.deepEqual(queue.state.run.items.map(({id}) => id), [due.id, matching.id]);
+  assert.equal(queue.state.lastSlot, null);
+  queue.cancel();
+  await queue.advance();
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  assert.deepEqual(adapter.actions, []);
+});
 
 test('a manual item run only installs the confirmed release', async (t) => {
   const nest = makeItem('marketplace', 'Nest Legacy', 'v0.8.7', 'v0.9.0');

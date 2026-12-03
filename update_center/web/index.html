@@ -72,7 +72,7 @@
           <div class="settings-grid">
             <section class="panel settings-card">
               <h2>Maintenance schedule</h2>
-              <label class="switch-row"><span><strong>Scheduled updates</strong><small>Start one run per selected day.</small></span><input type="checkbox" name="enabled"></label>
+              <label class="switch-row"><span><strong>Scheduled updates</strong><small>Enable the main schedule and individual timing rules.</small></span><input type="checkbox" name="enabled"></label>
               <fieldset><legend>Run on</legend><div class="day-picker" id="days"></div></fieldset>
               <div class="fields"><label>Start time<input type="time" name="time" required></label>
                 <label>Time zone<input name="timezone" placeholder="Detect from Home Assistant"></label></div>
@@ -89,6 +89,46 @@
               <p class="field-note" id="notify-target-note"></p>
               <p class="field-note" id="notify-options-note" role="status" hidden></p>
               <div class="actions"><button type="button" class="secondary" id="test-alert" disabled>Test saved notification</button></div>
+            </section>
+            <section class="panel settings-card priorities" aria-labelledby="timing-title">
+              <div><h2 id="timing-title">Individual update timing</h2>
+                <p class="field-note">Check an app or integration to give it its own timing. Other items follow the main schedule.</p>
+              </div>
+              <div class="timing-layout">
+                <div>
+                  <label>Find an app or integration<input id="timing-filter" type="search"></label>
+                  <div id="timing-items" class="timing-items"></div>
+                  <p id="timing-empty" class="field-note" hidden></p>
+                </div>
+                <section class="timing-editor" id="timing-editor" aria-labelledby="timing-item-title">
+                  <h3 id="timing-item-title">Timing rule</h3>
+                  <p class="field-note" id="timing-prompt">Select an item to edit its rule.</p>
+                  <div id="timing-fields" hidden>
+                    <label>When to add to the queue
+                      <select id="timing-mode">
+                        <option value="countdown">After a review countdown</option>
+                        <option value="schedule">On a separate schedule</option>
+                      </select>
+                    </label>
+                    <div id="timing-countdown">
+                      <label>Review time (days)<input id="timing-days" type="number" min="1" max="90" step="1" required></label>
+                      <p class="field-note">A newly detected release restarts the countdown. At zero, the update can join the queue.</p>
+                    </div>
+                    <div class="fields" id="timing-schedule" hidden>
+                      <label>Run on<select id="timing-day"></select></label>
+                      <label>Start time<input id="timing-time" type="time" required></label>
+                    </div>
+                    <label>Apply this rule to
+                      <select id="timing-scope">
+                        <option value="once">Next install only</option>
+                        <option value="repeat">Every new release</option>
+                      </select>
+                    </label>
+                    <p id="timing-preview" class="field-note" role="status"></p>
+                  </div>
+                </section>
+              </div>
+              <p class="field-note">These rules apply to automatic runs. Manual runs follow your confirmation. Turn off any separate auto-update setting in Home Assistant to use these rules.</p>
             </section>
             <section class="panel settings-card priorities">
               <h2>Update priority</h2><p class="field-note">Updates run one at a time, from top to bottom. Uncheck a category to pause it.</p>

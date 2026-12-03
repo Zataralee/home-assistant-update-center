@@ -10,7 +10,8 @@
 
 | Option | What it does |
 | --- | --- |
-| Scheduled updates, days, start time, time zone | Start one run on each selected day at or after the chosen time. Use the detected time zone or enter an IANA name such as `America/Los_Angeles`. |
+| Scheduled updates, days, start time, time zone | Enable automatic installs and set the main schedule. Use the detected time zone or enter an IANA name such as `America/Los_Angeles`. |
+| Individual update timing | Give a selected app or integration a separate schedule or review countdown. |
 | Priority and categories | Choose which update categories are eligible and which run first. Items within a category are sorted by name. |
 | Restart Home Assistant after every update | On by default. Turn it off to restart only when required. Core and OS updates still use their own restart. |
 | Back up before updates and backup destination | Verify a backup before installing. Use the Supervisor default, local storage, or a configured backup mount. An unsuccessful backup pauses the queue. Core-only locations such as Home Assistant Cloud and Google Drive cannot be selected here. |
@@ -19,6 +20,14 @@
 | Offer diagnostic logs | Off by default. Enables a separate, optional diagnostic excerpt for each issue report. |
 
 For community integration updates, first accept the notice under **Settings → Marketplace** in Home Assistant, then use **Enable Marketplace updates** in Update Center. That enables discovery and installation of Marketplace-managed updates; it is separate from installing Update Center through **Apps**.
+
+## Set timing for one app or integration
+
+1. In **Schedule & rules → Individual update timing**, check the item and choose **Edit**. Apps and integrations that expose an update source can be configured even when they're current.
+2. Choose **After a review countdown** and enter the number of days to review a release. The timer starts when Update Center first detects that version, survives a restart, and resets when it detects a different version. Or choose **On a separate schedule**, select a day or **Every day**, and enter a start time in the configured time zone.
+3. Choose **Next install only** to return the item to the main schedule after Update Center verifies one successful install, or **Every new release** to keep the rule. Save settings.
+
+The **Scheduled updates** switch controls all automatic installs. A due item can join the queue once the current run finishes. The queue still honors category pauses, exclusions, backups, and restarts. **Update now** and **Run updates** are explicit manual actions that can install releases before their scheduled time. Disable any separate auto-update setting for the app or integration if you want Update Center to control when it installs.
 
 ## When an update pauses
 

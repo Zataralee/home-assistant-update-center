@@ -57,6 +57,26 @@ test('discovery merges Supervisor and Core without duplicates and exposes manual
   assert.equal(adapter.calls.at(-1)[1].triggers[0].event_type, 'update_center_marketplace_install');
 });
 
+test('current apps and integrations have timing targets before an update is released', async () => {
+  const adapter = fixture();
+  const request = adapter.request;
+  adapter.request = async (path, ...args) => {
+    if (path === '/addons') return {addons: [{slug: 'core_mqtt', name: 'MQTT', update_available: false}]};
+    if (path === '/core/api/states') return [{entity_id: 'update.renamed', state: 'off',
+      attributes: {title: 'Integration', installed_version: '2', latest_version: '2', supported_features: 1}}];
+    return request(path, ...args);
+  };
+  const ws = adapter.ws;
+  adapter.ws = (type, options) => type === 'config/entity_registry/list'
+    ? [{entity_id: 'update.renamed', id: 'registry-id', platform: 'examples'}] : ws(type, options);
+  const inventory = await adapter.list();
+  assert.deepEqual(inventory.timingTargets, [
+    {key: 'app:core_mqtt', name: 'MQTT', category: 'app'},
+    {key: 'integration:registry-id', name: 'Integration', category: 'integration'},
+  ]);
+  assert(!inventory.items.some(({timingKey}) => timingKey));
+});
+
 test('repository self-updates use the exact native Core update entity', async () => {
   const adapter = fixture();
   const slug = 'test_update_center';
