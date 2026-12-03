@@ -42,37 +42,55 @@ export function findAiCoauthors(base, head, cwd) {
 }
 
 async function run() {
-  const {GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_SERVER_URL, GITHUB_RUN_ID, GH_TOKEN} = process.env;
-  const {number, pull_request: pr} = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
-  if (!Number.isSafeInteger(number) || number < 1 || pr.base.ref !== 'main'
-    || pr.base.repo.full_name !== GITHUB_REPOSITORY || !fullSha.test(pr.base.sha) || !fullSha.test(pr.head.sha)) {
-    throw new Error('Unexpected pull request event');
-  }
-  const head = pr.head.sha;
-  const base = pr.base.sha;
+  const {GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_SERVER_URL, GITHUB_RUN_ID, GITHUB_SHA, GH_TOKEN} = process.env;
+  const {workflow_run: source} = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
+  const head = source?.head_sha;
+  if (source?.event !== 'pull_request' || !source.head_repository) return;
+  if (!fullSha.test(head) || !fullSha.test(GITHUB_SHA)) throw new Error('Unexpected workflow commit ID');
   const repoUrl = GITHUB_SERVER_URL + '/' + GITHUB_REPOSITORY;
+  const api = GITHUB_API_URL + '/repos/' + GITHUB_REPOSITORY;
 
-  async function publishStatus(state, description) {
-    const response = await fetch(GITHUB_API_URL + '/repos/' + GITHUB_REPOSITORY + '/statuses/' + head, {
-      method: 'POST',
+  async function request(path, body) {
+    const response = await fetch(api + path, {
+      method: body ? 'POST' : 'GET',
       headers: {
         authorization: 'Bearer ' + GH_TOKEN,
         accept: 'application/vnd.github+json',
         'content-type': 'application/json',
         'x-github-api-version': '2022-11-28',
       },
-      body: JSON.stringify({
-        state, description, context: 'PR attribution', target_url: repoUrl + '/actions/runs/' + GITHUB_RUN_ID,
-      }),
+      body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) throw new Error('Could not publish the PR check (HTTP ' + response.status + ')');
+    if (!response.ok) throw new Error('GitHub API returned HTTP ' + response.status);
+    return response.json();
   }
+
+  function publishStatus(state, description) {
+    return request('/statuses/' + head, {
+      state, description, context: 'PR attribution', target_url: repoUrl + '/actions/runs/' + GITHUB_RUN_ID,
+    });
+  }
+
+  // workflow_run.pull_requests can be empty for forks. Match the open PR against
+  // the trusted workflow event by repository, branch, and exact head commit.
+  const filter = new URLSearchParams({
+    state: 'open', base: 'main', head: source.head_repository.owner.login + ':' + source.head_branch,
+  });
+  const pulls = await request('/pulls?' + filter);
+  const pr = pulls.find(item => item.head.sha === head && item.head.ref === source.head_branch
+    && item.head.repo?.full_name === source.head_repository.full_name
+    && item.base.ref === 'main' && item.base.repo.full_name === GITHUB_REPOSITORY);
+  if (!pr) return;
+  const {number} = pr;
+  const base = pr.base.sha;
+  if (!Number.isSafeInteger(number) || number < 1 || !fullSha.test(base)) throw new Error('Unexpected pull request');
 
   await publishStatus('pending', 'Checking incoming commit messages');
   let flagged;
   try {
-    if (git(['rev-parse', 'HEAD']).trim() !== base) throw new Error('The checked-out base changed');
+    if (git(['rev-parse', 'HEAD']).trim() !== GITHUB_SHA) throw new Error('The trusted checkout changed');
+    if (base !== GITHUB_SHA) git(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', 'refs/heads/main']);
     git(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', 'refs/pull/' + number + '/head']);
     if (git(['rev-parse', 'FETCH_HEAD']).trim() !== head) throw new Error('The PR head changed during review');
     flagged = findAiCoauthors(base, head);
