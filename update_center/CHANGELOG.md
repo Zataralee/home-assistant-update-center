@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0-beta.4
+
+- Give reverts a fresh timeout so older updates can still be reverted when their recovery source is available. [#3](https://github.com/Zataralee/home-assistant-update-center/pull/3)
+- Honor Home Assistant's skipped OS and Supervisor releases when planning updates. [#4](https://github.com/Zataralee/home-assistant-update-center/pull/4)
+- Add regression tests for administrator access, ingress, and write request validation. [#10](https://github.com/Zataralee/home-assistant-update-center/pull/10)
+- Preserve a cancel request when the current update fails and report that the remaining queue was canceled. [#11](https://github.com/Zataralee/home-assistant-update-center/pull/11)
+
+Thanks to David Coulson for these fixes and tests.
+
 ## 0.2.0-beta.3
 
 - Give installed apps and integrations their own automatic update timing. Choose a review countdown or a separate day and time in **Schedule & rules**.

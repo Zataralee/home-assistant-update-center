@@ -113,6 +113,40 @@ test('repository self-updates use the exact native Core update entity', async ()
   assert.match(local.reason, /local build/);
 });
 
+test('OS and Supervisor releases skipped in Home Assistant are held back', async () => {
+  const adapter = fixture();
+  const osEntity = 'update.home_assistant_operating_system_update';
+  const supervisorEntity = 'update.home_assistant_supervisor_update';
+  const request = adapter.request;
+  adapter.request = async (path, ...args) => {
+    if (path === '/os/info') return {version: '18.2', version_latest: '18.3', update_available: true};
+    if (path === '/supervisor/info') return {version: '1', version_latest: '2', update_available: true, auto_update: false};
+    const result = await request(path, ...args);
+    if (path !== '/core/api/states') return result;
+    return [...result,
+      {entity_id: osEntity, state: 'off', attributes: {title: 'Home Assistant Operating System', skipped_version: '18.3'}},
+      {entity_id: supervisorEntity, state: 'off', attributes: {title: 'Home Assistant Supervisor', skipped_version: '2'}},
+    ];
+  };
+  const ws = adapter.ws;
+  adapter.ws = async (type, options) => {
+    const result = await ws(type, options);
+    return type === 'config/entity_registry/list'
+      ? [...result, {entity_id: osEntity, platform: 'hassio'}, {entity_id: supervisorEntity, platform: 'hassio'}]
+      : result;
+  };
+  const {items} = await adapter.list();
+  for (const [key, entity, label] of [
+    ['os', osEntity, 'Home Assistant OS'],
+    ['supervisor', supervisorEntity, 'Supervisor'],
+  ]) {
+    const item = items.find((candidate) => candidate.key === key);
+    assert.equal(item.reason, 'Skipped in Home Assistant');
+    assert.equal(item.skippedEntity, entity);
+    assert.equal(item.name, label);
+  }
+});
+
 test('Marketplace catalog updates stay visible when their update entities cannot run', async () => {
   const adapter = fixture();
   const request = adapter.request;
