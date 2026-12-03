@@ -231,6 +231,7 @@ export class SupervisorAdapter {
       Core: this.request('/core/info'),
       OS: this.request('/os/info'),
       Apps: this.request('/addons'),
+      'This app': this.request('/addons/self/info'),
       Entities: this.core('states'),
       Registry: this.ws('config/entity_registry/list'),
       Marketplace: this.marketplaceRepositories(),
@@ -254,14 +255,14 @@ export class SupervisorAdapter {
         && repository.installed_version === repository.available_version)
       .map((repository) => [String(repository.id), repository.installed_version]) : []);
     const currentMarketplaceEntities = [];
-    const skipped = new Map((sources.Entities || []).filter((entity) =>
-      entries.get(entity.entity_id)?.platform === 'hassio' && entity.attributes.skipped_version)
-      .map((entity) => [entity.attributes.title, entity]));
+    const skipped = (sources.Entities || []).filter((entity) =>
+      entries.get(entity.entity_id)?.platform === 'hassio' && entity.attributes.skipped_version);
+    const skippedByTitle = new Map(skipped.map((entity) => [entity.attributes.title, entity]));
     const items = [];
     for (const [category, source] of Object.entries({supervisor: 'Supervisor', core: 'Core', os: 'OS'})) {
       const data = sources[source];
       if (!data || !(data.update_available || data.version_pending)) continue;
-      const skippedUpdate = skipped.get(types[category]);
+      const skippedUpdate = skippedByTitle.get(types[category]);
       const reason = category === 'supervisor' && data.auto_update ? 'Managed by Supervisor'
         : skippedUpdate && skippedUpdate.attributes.skipped_version === (data.version_pending || data.version_latest)
           ? 'Skipped in Home Assistant' : '';
@@ -276,11 +277,21 @@ export class SupervisorAdapter {
     }
     for (const app of sources.Apps?.addons || []) {
       if (!app.update_available) continue;
-      const skippedUpdate = skipped.get(app.name);
-      const reason = app.slug.endsWith('_update_center') ? 'Update this app from the Apps page'
-        : app.detached || app.available === false ? 'App source unavailable'
+      const ownApp = app.slug === sources['This app']?.slug;
+      const selfEntity = ownApp && registry.find((entry) => entry.platform === 'hassio'
+        && entry.unique_id === `${app.slug}_version_latest` && !entry.disabled_by
+        && entry.entity_id.startsWith('update.'))?.entity_id;
+      const skippedUpdate = ownApp ? skipped.find((entity) => entity.entity_id === selfEntity) : skippedByTitle.get(app.name);
+      const reason = app.detached || app.available === false ? 'App source unavailable'
+        : !sources['This app'] && app.slug.endsWith('_update_center') ? 'Waiting for this app’s Supervisor information'
+        : ownApp && sources['This app'].repository === 'local' ? 'Update this local build from the Apps page'
+        : ownApp && sources['This app'].auto_update ? 'Managed by Supervisor'
         : skippedUpdate && skippedUpdate.attributes.skipped_version === app.version_latest ? 'Skipped in Home Assistant' : '';
-      items.push(this.systemItem('app', app.slug, app.name, app, reason, skippedUpdate?.entity_id));
+      const item = this.systemItem('app', app.slug, app.name, app,
+        reason || (ownApp && !selfEntity ? 'Enable this app’s Home Assistant update entity' : ''),
+        skippedUpdate?.entity_id);
+      if (ownApp && sources['This app'].repository !== 'local') Object.assign(item, {ownApp, selfEntity});
+      items.push(item);
     }
     for (const entity of sources.Entities || []) {
       if (!entity.entity_id.startsWith('update.')) continue;
@@ -460,6 +471,16 @@ export class SupervisorAdapter {
     if (item.category === 'os') return this.request('/os/update', {version: item.to}, {timeout: 240_000});
     if (item.category === 'supervisor') return this.request('/supervisor/update', {}, {timeout: 240_000});
     if (item.category === 'plugin') return this.request(`/${enc(item.key)}/update`, {version: item.to}, {timeout: 240_000});
+    if (item.ownApp) {
+      const state = await this.core(`states/${enc(item.selfEntity)}`);
+      const attrs = state.attributes;
+      if (state.state !== 'on' || !installable(attrs) || inProgress(attrs)
+        || attrs.installed_version !== item.from || attrs.latest_version !== item.to) {
+        throw new Error('Home Assistant is no longer offering the planned Update Center version. Check for updates and try again.');
+      }
+      // Core submits this native App update on its own credentials. Supervisor rejects direct self-updates.
+      return this.core('services/update/install', {entity_id: item.selfEntity}, 240_000);
+    }
     if (item.category === 'app') {
       return this.request(`/store/addons/${enc(item.key)}/update`, {background: true}, {timeout: 45_000});
     }
@@ -487,6 +508,7 @@ export class SupervisorAdapter {
   }
 
   async checkRollback(item) {
+    if (item.ownApp) throw new Error('Restore the pre-update app backup from Home Assistant Backups.');
     if (!usable(item.from) || item.from === 'Unknown') throw new Error('There is no previous version recorded.');
     if (['core', 'app'].includes(item.category) && item.backupSlug) {
       const backup = await this.findBackup(item.backupSlug, item.backupName, item.backupLocation);

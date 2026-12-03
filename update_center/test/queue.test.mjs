@@ -59,6 +59,60 @@ async function drain(queue) {
   for (let step = 0; step < 50 && queue.state.run?.phase === 'running'; step++) await queue.advance();
 }
 
+test('a manual item run only installs the confirmed release', async (t) => {
+  const nest = makeItem('marketplace', 'Nest Legacy', 'v0.8.7', 'v0.9.0');
+  const other = makeItem('app', 'Other app');
+  const {adapter, queue} = setup(t, [nest, other]);
+  queue.settings({...defaults, restartAfterEach: false});
+  await assert.rejects(queue.start('Run now', null, {...nest, to: 'v0.9.1'}), /changed or is no longer ready/);
+  assert.equal(queue.state.run, null);
+  assert.equal(await queue.start('Run now', null, nest), 1);
+  await drain(queue);
+  assert.deepEqual(adapter.actions, [['backup', nest.id], ['install', nest.id]]);
+});
+
+test('a self-update is last and can verify from the journal after its process stops', async (t) => {
+  const own = {...makeItem('app', 'Update Center'), ownApp: true};
+  const other = makeItem('core', 'Home Assistant Core');
+  const {adapter, queue, path} = setup(t, [own, other]);
+  queue.settings({...defaults, restartAfterEach: false, notifyAction: 'notify.phone'});
+  const notify = adapter.notify;
+  adapter.notify = async (notice, settings) => {
+    assert.equal(settings.notifyAction, undefined);
+    await notify.call(adapter, notice);
+  };
+  await queue.start('Run now');
+  assert.deepEqual(queue.state.run.items.map((item) => item.id), [other.id, own.id]);
+  const install = adapter.install;
+  adapter.install = async (item) => {
+    await install.call(adapter, item);
+    if (item.ownApp) throw Object.assign(new Error('App process stopped'), {transient: true});
+  };
+  for (let step = 0; step < 12 && queue.state.run.items[1].stage !== 'install-submitted'; step++) {
+    await queue.advance();
+  }
+  const recovered = new UpdateQueue(adapter, path);
+  assert.equal(recovered.state.run.items[1].stage, 'install-submitted');
+  await drain(recovered);
+  assert.equal(recovered.state.history[0].outcome, 'done');
+  assert.equal(recovered.state.history[0].item.id, own.id);
+  await recovered.scan();
+  assert.equal(adapter.actions.filter(([action]) => action === 'notification').length, 1);
+  assert.deepEqual(adapter.actions.filter(([action, id]) => action !== 'notification' && id === own.id),
+    [['backup', own.id], ['install', own.id]]);
+});
+
+test('a backup explicitly rejected during Supervisor startup pauses before install', async (t) => {
+  const item = {...makeItem('app', 'Update Center'), ownApp: true};
+  const {adapter, queue} = setup(t, [item]);
+  adapter.backup = async () => { throw Object.assign(new Error('Supervisor is starting up'), {status: 400, transient: true}); };
+  await queue.start('Run now', null, item);
+  await queue.advance();
+  assert.equal(queue.state.run.phase, 'paused');
+  assert.equal(queue.state.history[0].step, 'backup-submitted');
+  assert(!adapter.actions.some(([action]) => action === 'install'));
+});
+
 test('Marketplace review validates a whole selection, reports partial results, and confirms readiness without installing', async (t) => {
   const one = {...makeItem('marketplace', 'One', '1', '2', 'Marketplace device disabled'), enableTarget: 'device'};
   const two = {...makeItem('marketplace', 'Two', '1', '2', 'Update entity disabled in Home Assistant'), enableTarget: 'user'};

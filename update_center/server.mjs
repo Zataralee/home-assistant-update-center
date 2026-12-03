@@ -68,6 +68,13 @@ const actions = {
     if (!queue.state.run) void tick();
   },
   start: () => queue.start('Run now'),
+  'start-single': ({id, from, to, confirmed}) => {
+    if (confirmed !== true || ![id, from, to].every((value) =>
+      typeof value === 'string' && value.length > 0 && value.length <= 200)) {
+      throw new Conflict('Confirm the selected update and its version.');
+    }
+    return queue.start('Run now', null, {id, from, to});
+  },
   pause: () => queue.pause(),
   resume: () => queue.resume(),
   cancel: () => queue.cancel(),

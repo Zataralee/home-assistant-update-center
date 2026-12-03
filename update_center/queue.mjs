@@ -90,6 +90,7 @@ export function orderUpdates(items, settings, held = {}) {
       || (!settings.included.includes(item.category) ? 'Category paused' : '');
     return {...item, reason};
   }).sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason))
+    || Number(Boolean(a.ownApp)) - Number(Boolean(b.ownApp))
     || settings.priority.indexOf(a.category) - settings.priority.indexOf(b.category)
     || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
@@ -184,6 +185,12 @@ export class UpdateQueue {
     const {currentMarketplaceEntities = [], ...data} = await this.adapter.list(verifying);
     this.inventory = {...data, scanned: at(), errors: [...refreshErrors, ...data.errors]};
     this.lastScanTime = Date.now();
+    const selfUpdate = data.items.find((item) => item.ownApp && item.reason !== 'App source unavailable'
+      && item.to !== 'Unknown' && item.from !== item.to);
+    if (selfUpdate && this.state.lastOwnUpdateNotice !== selfUpdate.to) {
+      this.state.lastOwnUpdateNotice = selfUpdate.to;
+      await this.alert(`Update Center ${selfUpdate.to} is available. Open Update Center or Home Assistant’s Updates page to review it.`, true);
+    }
     if (!verifying.length || data.errors.some((error) => error.source === 'Registry' || error.source === 'Entities')) return;
     const items = new Map(orderUpdates(data.items, this.state.settings, this.state.held).map((item) => [item.id, item]));
     for (const id of verifying) {
@@ -276,16 +283,20 @@ export class UpdateQueue {
     this.save();
   }
 
-  async start(source, slot = null) {
+  async start(source, slot = null, selection = null) {
     if (this.state.run) throw new Conflict('Finish or cancel the current run first.');
-    await this.scan(true);
+    await this.scan(!selection);
     if (!this.inventory.scanned || this.inventory.errors.some((error) => error.blocking)) {
       throw new Error('Update discovery is incomplete. Check the source errors and try again.');
     }
     const settings = this.state.settings;
     const items = orderUpdates(this.inventory.items, settings, this.state.held)
-      .filter((item) => !item.reason)
+      .filter((item) => !item.reason && (!selection
+        || (item.id === selection.id && item.from === selection.from && item.to === selection.to)))
       .map((item) => ({...item, status: 'queued'}));
+    if (selection && !items.length) {
+      throw new Conflict('This update changed or is no longer ready. Review the current queue before trying again.');
+    }
     if (slot) this.state.lastSlot = slot;
     if (items.length) {
       this.state.run = {id: randomUUID(), source, started: at(), phase: 'running',
@@ -370,8 +381,9 @@ export class UpdateQueue {
     this.save();
   }
 
-  async alert(message) {
-    this.state.alerts.unshift({id: randomUUID(), date: at(), message, delivered: false});
+  async alert(message, homeAssistantOnly = false) {
+    this.state.alerts.unshift({id: randomUUID(), date: at(), message, delivered: false,
+      ...(homeAssistantOnly && {homeAssistantOnly})});
     this.state.alerts = this.state.alerts.slice(0, 30);
     this.save();
     await this.deliver();
@@ -381,7 +393,7 @@ export class UpdateQueue {
     const alert = this.state.alerts.find((entry) => !entry.delivered && (!entry.retryAt || entry.retryAt <= Date.now()));
     if (!alert) return;
     try {
-      await this.adapter.notify(alert, this.state.settings);
+      await this.adapter.notify(alert, alert.homeAssistantOnly ? {} : this.state.settings);
       alert.delivered = true;
     } catch (error) {
       alert.retryAt = Date.now() + 60_000;
@@ -476,7 +488,14 @@ export class UpdateQueue {
       item.backupName = `Update Center ${item.name} ${item.from} ${randomUUID().slice(0, 8)}`;
       item.backupLocation = run.location;
       this.setStage(item, 'backup-submitted');
-      const backup = await this.adapter.backup(item, item.backupName, run.location);
+      let backup;
+      try {
+        backup = await this.adapter.backup(item, item.backupName, run.location);
+      } catch (error) {
+        // A rejection cannot produce an archive. A lost response still needs verification.
+        if (error.status >= 400 && error.status < 500) throw new Error(jobError(error), {cause: error});
+        throw error;
+      }
       item.backupSlug = backup.slug;
       item.job = backup.job_id;
       this.save();

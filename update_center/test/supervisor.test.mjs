@@ -57,6 +57,42 @@ test('discovery merges Supervisor and Core without duplicates and exposes manual
   assert.equal(adapter.calls.at(-1)[1].triggers[0].event_type, 'update_center_marketplace_install');
 });
 
+test('repository self-updates use the exact native Core update entity', async () => {
+  const adapter = fixture();
+  const slug = 'test_update_center';
+  const entity = 'update.renamed_update_center';
+  const app = {slug, name: 'Update Center', version: '1', version_latest: '2', update_available: true};
+  const state = {state: 'on', attributes: {installed_version: '1', latest_version: '2', supported_features: 29}};
+  const originalRequest = adapter.request;
+  let repository = 'test';
+  adapter.request = async (path, ...args) => {
+    if (path === '/addons') return {addons: [app]};
+    if (path === '/addons/self/info') return {...app, repository};
+    if (path === `/core/api/states/${entity}`) return state;
+    return originalRequest(path, ...args);
+  };
+  let disabled = null;
+  const ws = adapter.ws;
+  adapter.ws = (type, options) => type === 'config/entity_registry/list'
+    ? [{entity_id: entity, platform: 'hassio', unique_id: slug + '_version_latest', disabled_by: disabled}]
+    : ws(type, options);
+  const selfUpdate = async () => (await adapter.list()).items.find((item) => item.key === slug);
+
+  const item = await selfUpdate();
+  assert.equal(item.reason, '');
+  assert.equal(item.ownApp, true);
+  await adapter.install(item);
+  assert.deepEqual(adapter.calls.at(-1), ['/core/api/services/update/install', {entity_id: entity}]);
+  state.attributes.latest_version = '3';
+  await assert.rejects(adapter.install(item), /no longer offering the planned/);
+  disabled = 'user';
+  assert.match((await selfUpdate()).reason, /Enable this app/);
+  repository = 'local';
+  const local = await selfUpdate();
+  assert.equal(local.ownApp, undefined);
+  assert.match(local.reason, /local build/);
+});
+
 test('Marketplace catalog updates stay visible when their update entities cannot run', async () => {
   const adapter = fixture();
   const request = adapter.request;

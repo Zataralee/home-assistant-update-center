@@ -62,8 +62,11 @@ function showNotice(message, error = false) {
 }
 
 function connected(ok) {
-  $('#connection').textContent = ok ? 'Connected' : view?.run?.items.some((item) => item.stage?.startsWith('reboot-'))
-    ? 'Waiting for Home Assistant' : 'Connection unavailable';
+  const current = view?.run?.items.find((item) => item.status === 'working');
+  $('#connection').textContent = ok ? 'Connected'
+    : current?.stage?.startsWith('reboot-') ? 'Waiting for Home Assistant'
+    : current?.ownApp && current.stage === 'install-submitted' ? 'Waiting for Update Center'
+    : 'Connection unavailable';
   $('#connection-dot').className = 'dot ' + (ok ? 'green' : 'amber');
 }
 
@@ -72,8 +75,7 @@ async function load() {
   const revision = viewRevision;
   try {
     const response = await fetch('./api/view', {cache: 'no-store'});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Unable to reach Update Center.');
+    const result = await readResult(response, 'Unable to reach Update Center.');
     if (pending || revision !== viewRevision) return;
     const first = !view;
     const changed = JSON.stringify(result) !== JSON.stringify(view);
@@ -96,11 +98,20 @@ function post(name, body) {
   });
 }
 
+async function readResult(response, message) {
+  const type = response.headers.get('Content-Type') || '';
+  if (!type.includes('application/json')) {
+    throw new Error(response.ok ? message : `${message} Home Assistant returned HTTP ${response.status}. Try again once it is reachable.`);
+  }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || message);
+  return result;
+}
+
 async function requestScanOnOpen() {
   try {
     const response = await post('scan-on-open', {});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Unable to start an automatic update check.');
+    await readResult(response, 'Unable to start an automatic update check.');
     await load();
   } catch (error) {
     showNotice(error.message, true);
@@ -112,13 +123,12 @@ async function action(name, body = {}, success) {
   pending = true;
   viewRevision++;
   if (name === 'enable-marketplace-updates') for (const {id} of body.selection) enablingUpdates.add(id);
-  showNotice(name === 'scan' || name === 'start' ? 'Checking update sources…'
+  showNotice(['scan', 'start', 'start-single'].includes(name) ? 'Checking update sources…'
     : name === 'enable-marketplace-updates' ? 'Enabling selected Marketplace updates…' : '');
   if (view) render();
   try {
     const response = await post(name, body);
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'The action did not complete.');
+    const result = await readResult(response, 'The action did not complete.');
     view = result.view;
     if (name === 'settings') {
       dirty = false;
@@ -306,6 +316,12 @@ function buildRow(item, position, active) {
   } else if (!active && (item.reason || marketplaceReview(item))) {
     controls.append(reviewButton(item));
   }
+  if (!active && !item.reason && !item.reviewOnly && !enableInProgress(item)) {
+    const update = button('Update now', () => confirmSingleUpdate(item));
+    update.setAttribute('aria-label', 'Update ' + item.name + ' now');
+    update.disabled = pending || view.scanRequested || view.errors.some((error) => error.blocking);
+    controls.append(update);
+  }
   row.append(node('td', position ? String(position).padStart(2, '0') : '—', 'order'),
     updateCell(item), versionCell(item.from, item.to), statusCell, controls);
   return row;
@@ -367,7 +383,7 @@ function showAttention(show) {
   attentionOpen = show;
   reviewedUpdate = null;
   renderQueue();
-  $(show ? '#back-to-plan' : '#attention-metric').focus();
+  $(show ? '#attention-metric' : '#ready-metric').focus();
 }
 
 function renderRunOverview(run) {
@@ -410,12 +426,16 @@ function renderQueue() {
     : 'Start a run now or set an automatic maintenance schedule.';
   const needsAttention = issues.filter((item) => !item.reviewOnly && (item.reason || item.status === 'failed')
     && !enableInProgress(item)).length;
-  const attention = metric(needsAttention + errors.length, 'Needs attention', () => showAttention(!attentionOpen));
+  const planned = metric(liveRemaining ?? ready, run ? 'Remaining in this run' : 'Ready for next run', () => showAttention(false));
+  planned.id = 'ready-metric';
+  planned.setAttribute('aria-controls', 'planned-order');
+  planned.setAttribute('aria-pressed', String(!attentionOpen));
+  const attention = metric(needsAttention + errors.length, 'Needs attention', () => showAttention(true));
   attention.id = 'attention-metric';
   attention.setAttribute('aria-controls', 'attention-view');
-  attention.setAttribute('aria-expanded', String(attentionOpen));
+  attention.setAttribute('aria-pressed', String(attentionOpen));
   $('#metrics').replaceChildren(
-    metric(liveRemaining ?? ready, run ? 'Remaining in this run' : 'Ready for next run'),
+    planned,
     attention,
     metric(settings.backup ? 'On' : 'Off', 'Pre-update backups'),
   );
@@ -609,6 +629,7 @@ function populateSettings() {
 }
 
 function recoveryText(item) {
+  if (item.ownApp) return '';
   if (item.category === 'core' && item.backupSlug) {
     return 'This restores the Core backup, including Home Assistant configuration and history in that backup. Changes made afterward can be lost. Home Assistant will restart.';
   }
@@ -654,7 +675,7 @@ function renderHistory() {
       revert.disabled = pending || Boolean(view.run && view.run.phase !== 'paused');
       recovery.append(revert);
     } else {
-      recovery.textContent = '—';
+      recovery.textContent = item.ownApp && item.backupSlug ? 'Restore from Home Assistant Backups' : '—';
     }
     row.append(node('td', formatTime(entry.date)), update, versionCell(item.from, item.to), result, recovery);
     return row;
@@ -760,6 +781,17 @@ $('#copy-report').addEventListener('click', async () => {
 });
 
 $('#scan').addEventListener('click', () => action('scan', {}, 'Update sources checked.'));
+function confirmSingleUpdate({id, name, from, to, category, ownApp}) {
+  const restart = view.settings.restartAfterEach
+    ? ' Home Assistant will restart after the update.'
+    : ' Home Assistant will restart if the update requires it.';
+  const reconnect = ownApp ? ' Update Center will reconnect after its app restarts.' : '';
+  const verification = view.settings.backup ? ' The pre-update backup must verify before installation.' : '';
+  const hostRestart = category === 'os' ? ' The host will reboot to apply the OS update.' : restart;
+  confirm('Update ' + name + '?', `Install ${to} over ${from}.${verification}${hostRestart}${reconnect}`,
+    'Start update', () => action('start-single', {id, from, to, confirmed: true}, 'Update queued.'));
+}
+
 $('#start').addEventListener('click', () => {
   if (!view) return;
   const count = view.items.filter((item) => !item.reason && !item.reviewOnly && !enableInProgress(item)).length;

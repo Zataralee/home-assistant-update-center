@@ -4,7 +4,7 @@
 
 1. Add the repository with the **Add repository in My Home Assistant** button on the main README. In Home Assistant OS, you can also add the repository URL from **Settings → Apps → Install app → Repositories**.
 2. Select **Update Center → Install → Start → Open Web UI**. Use a Home Assistant administrator account. **Show in sidebar** is optional.
-3. Review the **Update queue** and **Needs attention**. When you're ready to install, choose **Run updates**, review the plan, and confirm. Updates run one at a time. Scheduled installs are off on a new installation.
+3. Switch between **Ready for next run** and **Needs attention** in the **Update queue**. Choose **Update now** beside one ready item, or use **Run updates** to install the queue in priority order. Review the versions and confirm. Scheduled installs are off on a new installation.
 
 ## Settings and options
 
@@ -23,6 +23,12 @@ For community integration updates, first accept the notice under **Settings → 
 ## When an update pauses
 
 Open **Needs attention** or **Review** beside the item. Fix the underlying problem, then use **Retry**, or **Skip** the item and **Resume** the remaining queue. Check the **Now updating** and **Up next** indicators before restarting or changing anything yourself. **Activity & recovery** lists completed operations and supported reverts. A restore can discard changes since the backup, and some providers do not offer a previous version.
+
+## Updating Update Center
+
+Install Update Center from its app repository to receive versioned updates. When Supervisor offers a new version, it appears in Home Assistant Updates and Update Center sends one notification to the Home Assistant bell for that version. Source-code changes on GitHub become installable after the app repository advertises the new version and its matching container image is available.
+
+If you use Update Center to install its own release, it runs last and confirms the version after the app reconnects. If you enabled Home Assistant's native **Auto update** switch for this app, Supervisor manages its install. To recover from a failed self-update, use the pre-update app backup from Home Assistant Backups if one was created. Developer copies installed as local apps follow their local app files.
 
 ## Report a problem from the app
 

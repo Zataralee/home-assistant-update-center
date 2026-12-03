@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-beta.2
+
+- Use **Ready for next run** to return to the planned queue. Use **Update now** to install one ready release.
+- Notify Home Assistant when a new Update Center version is offered. Repository installs can put their own update last in the queue and verify it after restarting.
+- Show a readable connection error if Home Assistant returns a proxy response during maintenance.
+
 ## 0.2.0-beta.1
 
 - Prepare the experimental Home Assistant Apps beta with versioned GHCR images for amd64 and aarch64.
