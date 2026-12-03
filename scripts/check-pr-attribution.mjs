@@ -99,9 +99,9 @@ async function run() {
     throw error;
   }
   if (flagged.length) {
-    console.error('Review AI co-author trailers on these commits: ' + flagged.join(', '));
+    console.log('Review AI co-author trailers on these commits: ' + flagged.join(', '));
+    // The required PR status blocks merging. A failed workflow signals an execution error.
     await publishStatus('failure', 'AI co-author tags need review. See the commits in the check details.');
-    process.exitCode = 1;
   } else {
     await publishStatus('success', 'No recognized AI co-author tags in the incoming commits');
   }
