@@ -45,12 +45,12 @@ export class SupervisorAdapter {
     this.base = base;
   }
 
-  async request(path, body, {core = false, raw = false, timeout = 20_000} = {}) {
+  async request(path, body, {core = false, raw = false, timeout = 20_000, method = body === undefined ? 'GET' : 'POST'} = {}) {
     let response;
     let result;
     try {
       response = await fetch(this.base + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json'},
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeout),
@@ -223,6 +223,13 @@ export class SupervisorAdapter {
     }
     if (!existing) await this.core(bridgePath, bridge, 45_000);
     return true;
+  }
+
+  async removeMarketplace() {
+    // Only delete the automation this app created; another automation may hold the same ID.
+    if (await this.marketplaceBridge()) {
+      await this.request('/core/api/' + bridgePath, undefined, {core: true, method: 'DELETE', timeout: 45_000});
+    }
   }
 
   async list(reviewedIds = []) {
