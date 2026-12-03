@@ -397,6 +397,20 @@ test('a successful rollback holds the release from the next plan', async (t) => 
   assert.equal(await queue.start('Schedule'), 0);
 });
 
+test('an update older than the step limit can still be reverted', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  await queue.start('Run now');
+  await drain(queue);
+  t.mock.timers.tick(60 * 60_000);
+  await queue.rollback(queue.state.history[0].id);
+  await drain(queue);
+  assert.equal(adapter.values.get(app.id).version, '1');
+  assert.equal(queue.state.history[0].operation, 'rollback');
+  assert.equal(queue.state.history[0].outcome, 'done');
+});
+
 test('retry waits for a failed target to be idle and still on the planned version', async (t) => {
   const app = makeItem('app', 'App');
   const {adapter, queue} = setup(t, [app]);
@@ -412,6 +426,17 @@ test('retry waits for a failed target to be idle and still on the planned versio
   await queue.retry(app.id);
   await drain(queue);
   assert.equal(queue.state.history[0].outcome, 'done');
+});
+
+test('a cancel requested while a step is failing still ends the run', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'App')]);
+  adapter.install = async () => {
+    queue.cancel();
+    throw new Error('Install failed');
+  };
+  await queue.start('Run now');
+  for (let step = 0; step < 6; step++) await queue.advance();
+  assert.equal(queue.state.run, null);
 });
 
 test('a changed release is deferred after backup, before starting an install', async (t) => {

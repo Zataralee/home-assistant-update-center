@@ -469,9 +469,11 @@ export class UpdateQueue {
   }
 
   async fail(run, item, error) {
-    run.phase = 'paused';
+    // A cancel requested while this step was failing must still end the run.
+    const canceling = run.phase === 'canceling';
+    if (!canceling) run.phase = 'paused';
     this.finish(run, item, 'failed', jobError(error));
-    await this.alert(`${item.name}: ${item.detail} The remaining queue is paused.`);
+    await this.alert(`${item.name}: ${item.detail} The remaining queue is ${canceling ? 'canceled' : 'paused'}.`);
   }
 
   async rollback(historyId) {
@@ -492,8 +494,9 @@ export class UpdateQueue {
       throw new Conflict('The target must be idle and still on the version recorded for this update.');
     }
     await this.adapter.checkRollback(original);
+    // The copied step deadline ran out with the original install and would fail the revert at once.
     const item = {...original, from: original.to, to: original.from, status: 'queued',
-      detail: '', rollback: original.rollback, stage: null};
+      detail: '', rollback: original.rollback, stage: null, deadline: null};
     this.state.run = {id: randomUUID(), source: 'Recovery', operation: 'rollback',
       started: at(), phase: 'running', items: [item], backup: false, location: '',
       suspended: this.state.run};
