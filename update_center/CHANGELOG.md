@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-beta.5
+
+This maintenance beta verifies the repository upgrade path. It carries forward the functionality from beta.4.
+
+- In a disposable Home Assistant OS instance, Update Center detected the offered release, posted a single Home Assistant notification, and listed itself in **Ready for next run**.
+- Verified that a queued self-update created a pre-update backup, reconnected on the new version, and recorded its result while preserving earlier history and recurring timing rules.
+
 ## 0.2.0-beta.4
 
 - Give reverts a fresh timeout so older updates can still be reverted when their recovery source is available. [#3](https://github.com/Zataralee/home-assistant-update-center/pull/3)
