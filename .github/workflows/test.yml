@@ -18,4 +18,5 @@ jobs:
         with:
           node-version: '24'
       - run: node --test
+      - run: node --test ../scripts/check-pr-attribution.test.mjs
       - run: find . -type f \( -name '*.mjs' -o -name '*.js' \) -exec node --check {} \;
