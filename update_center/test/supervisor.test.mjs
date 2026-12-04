@@ -77,6 +77,27 @@ test('current apps and integrations have timing targets before an update is rele
   assert(!inventory.items.some(({timingKey}) => timingKey));
 });
 
+test('unavailable apps stay held and identify the Supervisor flag for Review', async () => {
+  const adapter = fixture();
+  const request = adapter.request;
+  const app = {name: 'App', version: '1', version_latest: '2', update_available: true};
+  adapter.request = async (path, ...args) => path === '/addons' ? {addons: [
+    {...app, slug: 'missing_app', detached: true, available: true},
+    {...app, slug: 'unavailable_app', detached: false, available: false},
+    {...app, slug: 'ready_app', detached: false, available: true},
+  ]} : request(path, ...args);
+
+  const {items} = await adapter.list();
+  for (const [slug, flag] of [['missing_app', 'detached'], ['unavailable_app', 'unavailable']]) {
+    const item = items.find(({key}) => key === slug);
+    assert.equal(item.reason, 'App source unavailable');
+    assert.equal(item.appAvailability, flag);
+  }
+  const ready = items.find(({key}) => key === 'ready_app');
+  assert.equal(ready.reason, '');
+  assert.equal(ready.appAvailability, undefined);
+});
+
 test('repository self-updates use the exact native Core update entity', async () => {
   const adapter = fixture();
   const slug = 'test_update_center';

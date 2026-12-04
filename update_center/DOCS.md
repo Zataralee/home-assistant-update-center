@@ -19,7 +19,13 @@
 | Exclude individual items | Enter one update ID per line to leave those items out of the plan. |
 | Offer diagnostic logs | Off by default. Enables a separate, optional diagnostic excerpt for each issue report. |
 
-For community integration updates, first accept the notice under **Settings → Marketplace** in Home Assistant, then use **Enable Marketplace updates** in Update Center. That enables discovery and installation of Marketplace-managed updates; it is separate from installing Update Center through **Apps**.
+## Marketplace installer
+
+Accept the notice under **Settings → Marketplace** as a Home Assistant administrator. In Update Center, choose **Schedule & rules → Enable Marketplace updates**, then confirm **Add installer**.
+
+This creates one automation named **Update Center Marketplace installer** under **Settings → Automations & scenes → Automations**. Update Center leaves its category blank. Marketplace updates can appear in the queue before setup. The automation runs when Update Center requests a Marketplace install or revert, so Home Assistant can apply its Marketplace permissions. Update Center keeps the schedule and queue in the app.
+
+To remove the installer, finish any active update run, then open **Update Center Marketplace installer** in Home Assistant's **Automations** list. Open its menu, select **Delete**, and confirm. You can do this before or after uninstalling Update Center. Uninstalling the app leaves the automation in Home Assistant. Deleting the automation disables Marketplace installs and reverts through Update Center until you enable the installer again. Your installed Marketplace items stay in place.
 
 ## Set timing for one app or integration
 
@@ -28,6 +34,45 @@ For community integration updates, first accept the notice under **Settings → 
 3. Choose **Next install only** to return the item to the main schedule after Update Center verifies one successful install, or **Every new release** to keep the rule. Save settings.
 
 The **Scheduled updates** switch controls all automatic installs. A due item can join the queue once the current run finishes. The queue still honors category pauses, exclusions, backups, and restarts. **Update now** and **Run updates** are explicit manual actions that can install releases before their scheduled time. Disable any separate auto-update setting for the app or integration if you want Update Center to control when it installs.
+
+## Update queue statuses
+
+| Status | Meaning |
+| --- | --- |
+| **Ready** or **Ready for next run** | The release can be included in an update run. Any individual timing shown applies to automatic runs. |
+| **Queued** | The item is in an active run and waiting its turn. |
+| **Backing up** | Update Center is creating or verifying the pre-update backup. |
+| **Preparing** | The item is ready for its final checks before installation. |
+| **Installing and verifying** | The install request was submitted. Update Center is checking the result. |
+| **Restart pending**, **Restarting Home Assistant**, or **Restarting host** | Update Center is preparing for or waiting on a restart. An OS update can restart the host. |
+| **Verified** | Update Center confirmed the result and any required restart. |
+| **Failed** | A step failed and the queue paused. Open **Review** to see the reason and available actions. |
+| **Skipped** | The item was skipped in this run or its target version was already installed. |
+| **Deferred** | The installed or offered version changed during the run. Update Center will plan it again on a future run. |
+| **Enabling…**, **Checking for update…**, or **Still checking…** | Update Center is enabling a Marketplace device or update entity and waiting for Home Assistant to offer the release. |
+| **Restart needed** | Home Assistant reported a restart is needed before the Marketplace update entity can load. |
+| **Up to date** | Home Assistant confirmed that the installed version matches the offered version after checking. |
+| **Enable failed** | The Marketplace device or entity could not be enabled. Open **Review** for the error. |
+
+### Needs attention
+
+These statuses describe why an update is outside the ready queue. Choose **Review** for details and available actions.
+
+| Status | Meaning |
+| --- | --- |
+| **App source unavailable** | Supervisor no longer finds the app in a repository, or marks it unavailable for this system. **Review** shows which signal led to the hold. If Home Assistant still offers the same update, report where you see it and the installed and offered versions. |
+| **Update source unavailable** | Home Assistant reports that the update entity is unavailable. Check the integration or device, then retry. |
+| **Waiting for this app’s Supervisor information** | Update Center is waiting for Supervisor to identify its own installation. Retry the check. |
+| **Update entity missing in Home Assistant** or **Waiting for the Home Assistant update entity** | Marketplace shows a release. Home Assistant still needs to create an update entity or offer that release on the existing entity. |
+| **Marketplace device disabled** or **Update entity disabled in Home Assistant** | The device or entity must be enabled before the release can run. Use the enable action in **Review** when available. |
+| **Enable Marketplace automation** | Set up the [Marketplace installer](#marketplace-installer) to install this release through the queue. |
+| **Managed by Supervisor** or **Managed by the device or integration** | The update source handles its own updates. |
+| **Install through the device or integration** | Home Assistant can display the update. Use the device or integration to install it. |
+| **Update this local build from the Apps page** | This copy of Update Center follows its local app files. |
+| **Enable this app’s Home Assistant update entity** | Update Center needs that entity to install its own repository release. |
+| **Skipped in Home Assistant** | Home Assistant is holding this release. Use **Clear skip** in **Review** to offer it again. |
+| **Held after rollback** | Update Center holds the release that was reverted. Use **Release hold** in **Review** to offer it again. |
+| **Excluded by you** or **Category paused** | The item or its category is turned off under **Schedule & rules**. |
 
 ## When an update pauses
 

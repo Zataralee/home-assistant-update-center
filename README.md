@@ -6,7 +6,7 @@ Update Center is an experimental Home Assistant OS app for Core 2026.11 and late
 
 ## Screenshots and user guide
 
-[Read the setup, settings, recovery, and troubleshooting guide](update_center/DOCS.md). Screenshots below show synthetic data from the local demo.
+[Read the setup, queue status, recovery, and troubleshooting guide](update_center/DOCS.md). Screenshots below show synthetic data from the local demo.
 
 ![Update Center queue with demo updates](docs/screenshots/update-queue.png)
 
@@ -28,7 +28,7 @@ Open [the local demo](http://127.0.0.1:8099). Demo mode binds to loopback and us
 2. Open **Update Center** in the app store. Select **Install**, then **Start**.
 3. Select **Open Web UI**. Enable **Show in sidebar** if you want direct access. The UI requires a Home Assistant administrator.
 4. Open **Schedule & rules** to choose days, a start time, update priorities, a backup destination, and a notification destination. Automatic installs start off. Opening the app checks for updates and shows the plan.
-5. For Marketplace, open **Settings → Marketplace** and accept its notice as an administrator. Then use **Enable Marketplace updates** in Update Center to create its installer automation. Home Assistant's UI-managed automations must be loaded. The automation is restricted to Marketplace update entities and appears in the normal Automations list.
+5. For Marketplace, open **Settings → Marketplace** and accept its notice as an administrator. Then use **Enable Marketplace updates** in Update Center to create the **Update Center Marketplace installer** automation. Home Assistant's UI-managed automations must be loaded. See the [installer setup and removal instructions](update_center/DOCS.md#marketplace-installer).
 
 The Supervisor `manager` role covers app and system updates, update discovery, backup targets and jobs, recovery, and required restarts. The Core API covers discovery of update entities, Marketplace actions, administrator verification, and alerts. The manifest uses administrator-only ingress without host networking, host directory mappings, or published ports.
 

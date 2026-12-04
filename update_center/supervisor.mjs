@@ -287,7 +287,8 @@ export class SupervisorAdapter {
         && entry.unique_id === `${app.slug}_version_latest` && !entry.disabled_by
         && entry.entity_id.startsWith('update.'))?.entity_id;
       const skippedUpdate = ownApp ? skipped.find((entity) => entity.entity_id === selfEntity) : skippedByTitle.get(app.name);
-      const reason = app.detached || app.available === false ? 'App source unavailable'
+      const appAvailability = app.detached ? 'detached' : app.available === false ? 'unavailable' : '';
+      const reason = appAvailability ? 'App source unavailable'
         : !sources['This app'] && app.slug.endsWith('_update_center') ? 'Waiting for this app’s Supervisor information'
         : ownApp && sources['This app'].repository === 'local' ? 'Update this local build from the Apps page'
         : ownApp && sources['This app'].auto_update ? 'Managed by Supervisor'
@@ -295,6 +296,7 @@ export class SupervisorAdapter {
       const item = this.systemItem('app', app.slug, app.name, app,
         reason || (ownApp && !selfEntity ? 'Enable this app’s Home Assistant update entity' : ''),
         skippedUpdate?.entity_id);
+      if (appAvailability) item.appAvailability = appAvailability;
       if (ownApp && sources['This app'].repository !== 'local') Object.assign(item, {ownApp, selfEntity});
       item.timingKey = timingKey;
       items.push(item);

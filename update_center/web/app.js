@@ -14,6 +14,25 @@ const labels = {
   'reboot-ready': ['Restart pending', 'violet'],
   'reboot-submitted': ['Waiting for Home Assistant', 'violet'],
 };
+const appAvailabilityMessages = {
+  detached: 'Home Assistant Supervisor no longer finds this app in an app repository. Check that the repository is still listed in Settings → Apps, then retry the check.',
+  unavailable: 'Home Assistant Supervisor marked this app unavailable for this system. Retry the check. If Home Assistant still offers the same app update, report the installed and offered versions.',
+};
+const reviewMessages = {
+  'App source unavailable': 'Home Assistant Supervisor reported a problem with the app source. Retry the check and compare the installed and offered versions with Home Assistant.',
+  'Update source unavailable': 'Home Assistant reports that this update entity is unavailable. Check that its integration or device is online, then retry.',
+  'Update entity missing in Home Assistant': 'Marketplace shows this release, but Home Assistant has no update entity for it yet. Retry after Marketplace finishes loading.',
+  'Waiting for the Home Assistant update entity': 'Marketplace shows this release. Update Center is waiting for Home Assistant’s update entity to offer that version.',
+  'Waiting for this app’s Supervisor information': 'Update Center is waiting for Supervisor to identify this installation before deciding how to update it. Retry the check.',
+  'Managed by Supervisor': 'Home Assistant Supervisor manages updates for this item. Check the item in Home Assistant for its update status.',
+  'Managed by the device or integration': 'This update source reports that it installs updates automatically. Check the device or integration for its update settings.',
+  'Install through the device or integration': 'Home Assistant can report this update, but the update entity cannot install it through the queue. Open the device or integration to install it.',
+  'Update this local build from the Apps page': 'This copy follows the local app files. Use the Update Center entry under Settings → Apps when a new local build is ready.',
+  'Enable this app’s Home Assistant update entity': 'Update Center needs its Home Assistant update entity to install its own release. Enable the entity and check for updates again.',
+  'Excluded by you': 'This item is in your exclusions. Remove it under Schedule & rules to include it in a future run.',
+  'Category paused': 'This update category is turned off. Enable it under Schedule & rules to include its items in a future run.',
+  'Update entity disabled in Home Assistant': 'Home Assistant has disabled this Marketplace update entity. Check its entity or device settings before retrying.',
+};
 let view;
 let page = 'queue';
 let dirty = false;
@@ -246,7 +265,8 @@ function reviewButton(item) {
 
 function reviewDetails(item) {
   const detail = node('div', undefined, 'review-detail');
-  const description = node('p', item.detail || item.reason);
+  const description = node('p', item.detail || appAvailabilityMessages[item.appAvailability]
+    || reviewMessages[item.reason] || item.reason);
   const actions = node('div', undefined, 'actions');
   detail.append(node('h3', item.name), description, actions);
   const review = marketplaceReview(item);
@@ -294,14 +314,14 @@ function reviewDetails(item) {
     clear.disabled = Boolean(view.run);
     actions.append(clear);
   } else if (item.reason === 'Enable Marketplace automation') {
-    description.textContent = 'Update Center needs its installer automation in Home Assistant to run this Marketplace update.';
+    description.textContent = 'Enable Marketplace updates adds the Update Center Marketplace installer automation in Home Assistant. The queue uses it to install this release after you accept the Marketplace notice.';
     const enable = button('Enable Marketplace updates', configureMarketplace, 'primary');
     enable.disabled = Boolean(view.run);
     actions.append(enable);
   } else if (['Excluded by you', 'Category paused'].includes(item.reason)) {
     actions.append(button('Edit update rules', () => showPage('schedule'), 'secondary'));
   } else if (['Update source unavailable', 'App source unavailable', 'Update entity missing in Home Assistant',
-    'Waiting for the Home Assistant update entity'].includes(item.reason)) {
+    'Waiting for the Home Assistant update entity', 'Waiting for this app’s Supervisor information'].includes(item.reason)) {
     actions.append(button('Retry check', () => action('scan', {}, 'Update sources checked.'), 'secondary'));
   }
   for (const control of actions.querySelectorAll('button')) control.disabled ||= pending;
@@ -932,7 +952,7 @@ $('#start').addEventListener('click', () => {
 });
 $('#test-alert').addEventListener('click', () => action('test-alert', {}, 'Test notification queued.'));
 function configureMarketplace() {
-  confirm('Enable Marketplace updates?', 'This adds the Update Center Marketplace installer automation in Home Assistant. Marketplace requires an administrator to accept its notice before the automation can install updates.',
+  confirm('Enable Marketplace updates?', 'This adds one automation named Update Center Marketplace installer under Settings → Automations & scenes. It runs when Update Center requests a Marketplace install. Accept the Marketplace notice in Home Assistant before running these updates.',
     'Add installer', () => action('configure-marketplace', {}, 'Marketplace installer configured.'));
 }
 $('#configure-marketplace').addEventListener('click', configureMarketplace);
