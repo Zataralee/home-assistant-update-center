@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-beta.6
+
+- Add a [status glossary](DOCS.md#update-queue-statuses) and link to it from the Update queue.
+- Explain held updates in **Review**. For **App source unavailable**, show whether Supervisor could no longer find the app in its repository or marked it unavailable for the system.
+- Explain what **Enable Marketplace updates** creates, where to find the installer automation, and how to remove it. [Installer setup and removal](DOCS.md#marketplace-installer)
+
 ## 0.2.0-beta.5
 
 This maintenance beta verifies the repository upgrade path. It carries forward the functionality from beta.4.
