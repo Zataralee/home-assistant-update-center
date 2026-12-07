@@ -132,6 +132,7 @@ export class UpdateQueue {
     this.scanRequested = false;
     this.marketplaceReviews = new Map();
     this.nextAutoCheck = 0;
+    this.nextCoreRecheck = 0;
     this.lastAutoError = '';
   }
 
@@ -163,7 +164,7 @@ export class UpdateQueue {
         },
       });
     }
-    const {releaseSeen, itemAttempts, ...state} = this.state;
+    const {releaseSeen, itemAttempts, recheckAfterCore, ...state} = this.state;
     return {
       ...state, ...this.inventory, demo: Boolean(this.adapter.demo),
       scanRequested: this.scanRequested,
@@ -194,6 +195,10 @@ export class UpdateQueue {
         this.state.releaseSeen[timingKey] = {version: to, firstSeen: this.lastScanTime};
         observed = true;
       }
+    }
+    if (this.state.recheckAfterCore && !data.errors.some((error) => error.blocking || error.source === 'Apps')) {
+      delete this.state.recheckAfterCore;
+      observed = true;
     }
     if (observed) this.save();
     const selfUpdate = data.items.find((item) => item.ownApp && item.reason !== 'App source unavailable'
@@ -457,6 +462,7 @@ export class UpdateQueue {
     item.status = status;
     item.detail = detail;
     delete item.stage;
+    if (item.category === 'core' && status === 'done') this.state.recheckAfterCore = true;
     if (status === 'done' && run.operation === 'rollback') {
       this.state.held[item.id] = item.from;
     } else if (status === 'done' && this.state.settings.itemRules[item.timingKey]?.scope === 'once') {
@@ -519,6 +525,7 @@ export class UpdateQueue {
       throw Object.assign(new Error('The update target is not ready.'), {transient: true});
     }
     if (item.to === current.version && !current.pending) {
+      if (item.category === 'core') this.state.recheckAfterCore = true;
       this.finish(run, item, 'skipped', 'Already installed.');
       return;
     }
@@ -697,10 +704,14 @@ export class UpdateQueue {
   async tick() {
     if (this.locked) return;
     await this.exclusive(async () => {
+      const date = this.clock();
+      const now = date.getTime();
+      if (this.state.recheckAfterCore && now >= this.nextCoreRecheck) {
+        this.nextCoreRecheck = now + 15_000;
+        await this.scan();
+      }
       if (this.state.run) await this.advance();
       else {
-        const date = this.clock();
-        const now = date.getTime();
         for (const [id, review] of this.marketplaceReviews) {
           if (review.expiresAt <= now) this.marketplaceReviews.delete(id);
         }

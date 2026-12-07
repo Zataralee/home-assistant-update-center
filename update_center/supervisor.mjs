@@ -31,6 +31,21 @@ const installable = (attributes) => Boolean(Number(attributes.supported_features
 const pinnable = (attributes) => Boolean(Number(attributes.supported_features) & 2);
 const inProgress = (attributes) => attributes.in_progress === true || typeof attributes.in_progress === 'number';
 
+function coreVersionParts(version) {
+  const match = typeof version === 'string' && /^(\d+)\.(\d+)(?:\.(\d+))?(?:\.?(dev|a|b|rc)(\d+))?$/.exec(version);
+  if (!match) return null;
+  const [, year, month, patch = '0', stage, build = '0'] = match;
+  return [Number(year), Number(month), Number(patch), ['dev', 'a', 'b', 'rc', undefined].indexOf(stage), Number(build)];
+}
+
+function coreVersionTooOld(installed, required) {
+  const current = coreVersionParts(installed);
+  const minimum = coreVersionParts(required);
+  if (!current || !minimum) return false;
+  const difference = current.findIndex((part, index) => part !== minimum[index]);
+  return difference !== -1 && current[difference] < minimum[difference];
+}
+
 export class EndpointError extends Error {
   constructor(message, {transient = false, status = 0, code} = {}) {
     super(message);
@@ -278,7 +293,15 @@ export class SupervisorAdapter {
           sources.Supervisor?.auto_update ? 'Managed by Supervisor' : ''));
       }
     }
-    for (const app of sources.Apps?.addons || []) {
+    const apps = sources.Apps?.addons || [];
+    const coreVersion = sources.Core?.version;
+    let storeApps = new Map();
+    if (coreVersion && apps.some((app) => app.update_available && !app.detached && app.available === false)) {
+      // The installed-app list reports the installed release's minimum Core version.
+      const store = await this.request('/store/addons', undefined, {timeout: 8000}).catch(() => null);
+      storeApps = new Map((store?.addons || []).map((app) => [app.slug, app]));
+    }
+    for (const app of apps) {
       const timingKey = `app:${app.slug}`;
       timingTargets.set(timingKey, {key: timingKey, name: app.name, category: 'app'});
       if (!app.update_available) continue;
@@ -297,6 +320,12 @@ export class SupervisorAdapter {
         reason || (ownApp && !selfEntity ? 'Enable this app’s Home Assistant update entity' : ''),
         skippedUpdate?.entity_id);
       if (appAvailability) item.appAvailability = appAvailability;
+      const offered = storeApps.get(app.slug);
+      if (appAvailability === 'unavailable' && offered?.version_latest === app.version_latest
+        && coreVersionTooOld(coreVersion, offered?.homeassistant)) {
+        item.requiredCoreVersion = offered.homeassistant;
+        item.installedCoreVersion = coreVersion;
+      }
       if (ownApp && sources['This app'].repository !== 'local') Object.assign(item, {ownApp, selfEntity});
       item.timingKey = timingKey;
       items.push(item);
@@ -444,7 +473,8 @@ export class SupervisorAdapter {
       if (item.category === 'core') ready = ready && config.version === data.version;
     }
     if (item.category === 'app' && item.wasRunning) ready = data.state === 'started';
-    return {version: data.version, latest: data.version_latest, available: data.update_available,
+    const available = data.update_available && (item.category !== 'app' || (!data.detached && data.available !== false));
+    return {version: data.version, latest: data.version_latest, available,
       pending: data.version_pending, bootSlot: data.boot, slots: data.boot_slots, ready,
       running: data.state === 'started'};
   }

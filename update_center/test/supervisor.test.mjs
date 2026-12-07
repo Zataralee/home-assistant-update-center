@@ -98,6 +98,47 @@ test('unavailable apps stay held and identify the Supervisor flag for Review', a
   assert.equal(ready.appAvailability, undefined);
 });
 
+test('Core requirements come from the matching app release in the store', async () => {
+  const adapter = fixture();
+  const request = adapter.request;
+  const app = {slug: 'ha_mcp', name: 'Home Assistant MCP Server', version: '9.3.0',
+    version_latest: '9.4.0', update_available: true, available: false, homeassistant: '2026.11.0'};
+  let installedCore = '2026.11.3';
+  let offeredVersion = app.version_latest;
+  let storeAvailable = true;
+  let minimum = '2026.12.0b0';
+  adapter.request = async (path, ...args) => {
+    if (path === '/core/info') return {version: installedCore, version_latest: '2026.12.0', update_available: true};
+    if (path === '/addons') return {addons: [app]};
+    if (path === '/store/addons') {
+      if (!storeAvailable) throw new EndpointError('Store unavailable', {status: 503});
+      return {addons: [{slug: app.slug, version_latest: offeredVersion, homeassistant: minimum}]};
+    }
+    return request(path, ...args);
+  };
+  const review = async () => (await adapter.list()).items.find(({key}) => key === app.slug);
+
+  const blocked = await review();
+  assert.equal(blocked.reason, 'App source unavailable');
+  assert.equal(blocked.requiredCoreVersion, '2026.12.0b0');
+  assert.equal(blocked.installedCoreVersion, '2026.11.3');
+  offeredVersion = '9.5.0';
+  assert.equal((await review()).requiredCoreVersion, undefined);
+  offeredVersion = app.version_latest;
+  storeAvailable = false;
+  assert.equal((await review()).reason, 'App source unavailable');
+  assert.equal((await review()).requiredCoreVersion, undefined);
+
+  storeAvailable = true;
+  installedCore = '2026.12.0b2';
+  minimum = '2026.12.0b10';
+  assert.equal((await review()).requiredCoreVersion, minimum);
+  installedCore = '2026.12.0';
+  assert.equal((await review()).requiredCoreVersion, undefined);
+  app.available = true;
+  assert.equal((await review()).reason, '');
+});
+
 test('repository self-updates use the exact native Core update entity', async () => {
   const adapter = fixture();
   const slug = 'test_update_center';

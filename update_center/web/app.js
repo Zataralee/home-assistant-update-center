@@ -246,7 +246,8 @@ function updateStatus(item) {
     ready: ['Ready for next run', 'green'],
     cleared: ['Up to date', 'green'],
     failed: ['Enable failed', 'red'],
-  }[review?.status]) || (item.reason ? [item.reason, 'amber'] : ['Ready', 'green']);
+  }[review?.status]) || (item.requiredCoreVersion ? ['Requires Core ' + item.requiredCoreVersion, 'amber']
+    : item.reason ? [item.reason, 'amber'] : ['Ready', 'green']);
 }
 
 function reviewButton(item) {
@@ -265,7 +266,8 @@ function reviewButton(item) {
 
 function reviewDetails(item) {
   const detail = node('div', undefined, 'review-detail');
-  const description = node('p', item.detail || appAvailabilityMessages[item.appAvailability]
+  const coreRequirement = item.requiredCoreVersion && `This update requires Home Assistant Core ${item.requiredCoreVersion} or later. You’re running ${item.installedCoreVersion}. Update Center will check this app again after Core updates.`;
+  const description = node('p', item.detail || coreRequirement || appAvailabilityMessages[item.appAvailability]
     || reviewMessages[item.reason] || item.reason);
   const actions = node('div', undefined, 'actions');
   detail.append(node('h3', item.name), description, actions);

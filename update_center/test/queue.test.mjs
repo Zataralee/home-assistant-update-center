@@ -59,6 +59,47 @@ async function drain(queue) {
   for (let step = 0; step < 50 && queue.state.run?.phase === 'running'; step++) await queue.advance();
 }
 
+test('verified Core updates recheck held apps during a run, including after Update Center restarts', async (t) => {
+  const core = makeItem('core', 'Home Assistant Core', '2026.11.3', '2026.12.0');
+  const mcp = makeItem('app', 'Home Assistant MCP Server', '9.3.0', '9.4.0', 'App source unavailable');
+  const remaining = makeItem('os', 'Home Assistant OS');
+  let now = Date.now();
+  const options = {clock: () => new Date(now)};
+  const {adapter, queue, path} = setup(t, [core, mcp, remaining], options);
+  const coreState = adapter.values.get(core.id);
+  let scans = 0;
+  let appsDown = false;
+  adapter.list = async () => {
+    scans++;
+    if (appsDown) return {items: [], errors: [{source: 'Apps'}]};
+    const apps = coreState.ready && coreState.version === core.to ? [{...mcp, reason: ''}] : [mcp];
+    return {items: [...(coreState.version === core.to ? [] : [core]), ...apps, remaining], errors: []};
+  };
+
+  await queue.start('Manual');
+  for (let step = 0; step < 3; step++) await queue.tick();
+  coreState.ready = false;
+  await queue.tick();
+  assert.equal(scans, 1);
+  assert.equal(queue.state.run.items[0].stage, 'install-submitted');
+  assert.equal(queue.view().items.find(({id}) => id === mcp.id).reason, 'App source unavailable');
+
+  coreState.ready = true;
+  await queue.tick();
+  assert.equal(queue.state.run.items[0].status, 'done');
+  const restarted = new UpdateQueue(adapter, path, options);
+  appsDown = true;
+  await restarted.tick();
+  assert.equal(scans, 2);
+  appsDown = false;
+  now += 15_000;
+  await restarted.tick();
+  assert.equal(scans, 3);
+  assert.equal(restarted.view().items.find(({id}) => id === mcp.id).reason, '');
+  assert.deepEqual(restarted.state.run.items.map(({id}) => id), [core.id, remaining.id]);
+  assert(!adapter.actions.some(([, id]) => id === mcp.id));
+});
+
 test('individual countdowns and windows run independently of the main schedule', async (t) => {
   const main = makeItem('app', 'Main');
   const daily = {...makeItem('app', 'Daily'), timingKey: 'app:daily'};

@@ -61,6 +61,7 @@ These statuses describe why an update is outside the ready queue. Choose **Revie
 | Status | Meaning |
 | --- | --- |
 | **App source unavailable** | Supervisor no longer finds the app in a repository, or marks it unavailable for this system. **Review** shows which signal led to the hold. If Home Assistant still offers the same update, report where you see it and the installed and offered versions. |
+| **Requires Core version** | The app update requires a newer Home Assistant Core version. The queue shows the required version and **Review** shows the installed version. After Core updates, Update Center checks the app again. An app that becomes ready is eligible for the next run. |
 | **Update source unavailable** | Home Assistant reports that the update entity is unavailable. Check the integration or device, then retry. |
 | **Waiting for this app’s Supervisor information** | Update Center is waiting for Supervisor to identify its own installation. Retry the check. |
 | **Update entity missing in Home Assistant** or **Waiting for the Home Assistant update entity** | Marketplace shows a release. Home Assistant still needs to create an update entity or offer that release on the existing entity. |
