@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-beta.7
+
+- Show the minimum Home Assistant Core version in the queue when an app update requires a newer version. **Review** also shows the currently installed Core version.
+- Recheck held apps automatically once a Core update is verified. Apps that become compatible are eligible for the next run, subject to the existing update rules.
+
 ## 0.2.0-beta.6
 
 - Add a [status glossary](DOCS.md#update-queue-statuses) and link to it from the Update queue.
