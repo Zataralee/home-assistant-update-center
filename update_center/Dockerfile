@@ -10,4 +10,5 @@ COPY web ./web
 ENV NODE_ENV=production
 ENV UPDATE_CENTER_DATA=/data
 EXPOSE 8099
-CMD ["node", "server.mjs"]
+ENTRYPOINT ["/usr/local/bin/node"]
+CMD ["server.mjs"]

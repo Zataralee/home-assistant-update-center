@@ -1,0 +1,24 @@
+#include <tunables/global>
+
+profile update_center flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Node serves the bundled UI and talks to Supervisor and Core over the app network.
+  /usr/local/bin/node mrix,
+  /opt/update-center/ r,
+  /opt/update-center/** r,
+  /etc/{hosts,nsswitch.conf,resolv.conf,gai.conf,localtime} r,
+  /usr/share/zoneinfo/** r,
+
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+
+  # The queue writes its journal by flushing a temporary file and renaming it.
+  /data/ rw,
+  /data/update-center.json rw,
+  /data/update-center.json.tmp rw,
+
+  signal (receive) set=(term,kill,int),
+}
