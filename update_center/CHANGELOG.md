@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+This is the first stable release of Update Center.
+
+- Add an AppArmor profile that limits the container’s file and process access. Home Assistant rates the installed app **7/8** when it loads the profile. Update Center retains its Manager role for updates, backups, restores, and restarts.
+- Show the required Home Assistant Core version for held app updates. After Core updates, automatically recheck those apps and move eligible updates to **Ready** for a future run.
+- Verified fresh installs and queued upgrades from beta.7 on x86-64 and ARM64. Lab tests also verified that backup failures block installation and that restoring an app backup recovers the earlier app version and its data.
+
 ## 0.2.0-beta.7
 
 - Show the minimum Home Assistant Core version in the queue when an app update requires a newer version. **Review** also shows the currently installed Core version.
